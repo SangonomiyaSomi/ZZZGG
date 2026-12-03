@@ -1,0 +1,201 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using DukeApp.Core;
+using DukeApp.Services;
+using OpenCvSharp;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace DukeApp.Pages;
+
+public sealed partial class MainPage : Page
+{
+    private List<Item> _pool = new();
+    private Dictionary<string, double> _hues = new();
+    private string? _pendingMode;
+    private CancellationTokenSource? _watch;
+
+    public MainPage()
+    {
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            Refresh();
+            StartWatch();
+        };
+        Unloaded += (_, _) => StopWatch();
+        Theme.Changed += OnThemeChanged;
+        I18n.Changed += OnThemeChanged;
+    }
+
+    private void StopWatch()
+    {
+        _watch?.Cancel();
+        _watch?.Dispose();
+        _watch = null;
+    }
+
+    /// <summary>主界面盯着屏幕：一旦看到局内/结算界面就自动切到局内页。</summary>
+    private void StartWatch()
+    {
+        StopWatch();
+        _pendingMode = null;
+        try
+        {
+            var dbPath = Database.Find();
+            if (dbPath is null) return;
+            _pool = Database.LoadItems(dbPath);
+            _hues = Database.LoadQualityHues(dbPath);
+        }
+        catch
+        {
+            return;
+        }
+
+        var token = (_watch = new CancellationTokenSource()).Token;
+        _ = Task.Run(async () =>
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try { await Task.Delay(60, token); }
+                catch (TaskCanceledException) { break; }
+                if (token.IsCancellationRequested) break;
+
+                var window = App.CurrentWindow;
+                if (window is null || window.CurrentPage != "main") continue;
+                if (DateTime.Now < window.SuppressAutoJumpUntil) continue;
+
+                try
+                {
+                    using var mat = ScreenCapture.Grab();
+                    // 场次选择界面上，被选中的卡片有一圈黄绿描边；顺手把当前场次记下来
+                    // 连续两帧都认到同一个场次才采纳，避免过场动画的单帧误判
+                    var mode = ModeDetector.Detect(mat);
+                    if (mode is not null)
+                    {
+                        if (mode == _pendingMode && StatsData.Current.Mode != mode)
+                        {
+                            StatsData.Current.Mode = mode;
+                            StatsData.Current.Save();
+                            DispatcherQueue.TryEnqueue(Refresh);
+                        }
+                        _pendingMode = mode;
+                        continue;   // 明确还在场次选择界面，不必做整板识别
+                    }
+                    _pendingMode = null;
+
+                    // 进局检测：单帧命中就切，进局是安全动作，不用两帧确认
+                    var scan = Scanner.ReadBoard(mat, _pool, _hues, 8);
+                    if (scan is null) continue;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (App.CurrentWindow is { CurrentPage: "main" })
+                            App.CurrentWindow.NavigateTo("auction");
+                    });
+                }
+                catch
+                {
+                    // 抓屏失败（比如独占全屏）就静静等下一轮
+                }
+            }
+        }, token);
+    }
+
+    private void OnThemeChanged()
+    {
+        if (DispatcherQueue.HasThreadAccess) Refresh();
+        else DispatcherQueue.TryEnqueue(Refresh);
+    }
+
+    public void Refresh()
+    {
+        Root.Background = Theme.Brush(Theme.Background);
+
+        TitleText.Text = I18n.T("ui.app_title");
+        SettingsButton.Content = "!";
+
+        WinRateLabel.Text = I18n.T("ui.win_rate");
+        NetLabel.Text = I18n.T("ui.net_income");
+        BestLabel.Text = I18n.T("ui.best_round");
+
+        var stats = StatsData.Current;
+        WinRateValue.Text = $"{stats.WinRate:0.0}%";
+        NetValue.Text = stats.NetProfit.ToString("N0");
+        BestValue.Text = stats.BestRound.ToString("N0");
+        ModeHint.Text = I18n.T("ui.mode_now", I18n.T("ui." + ModeKey(stats.Mode)));
+        NetValue.Foreground = stats.NetProfit >= 0 ? Theme.AccentBrush : Theme.Brush("#E5484D");
+        WinRateValue.Foreground = Theme.TextPrimary;
+        BestValue.Foreground = Theme.TextPrimary;
+
+        CommonName.Text = I18n.T("ui.mode_common");
+        NewRichName.Text = I18n.T("ui.mode_newrich");
+        RichName.Text = I18n.T("ui.mode_rich");
+
+        CommonFeeLabel.Text = I18n.T("ui.entry_fee");
+        CommonCapitalLabel.Text = I18n.T("ui.recommended");
+        NewRichFeeLabel.Text = I18n.T("ui.entry_fee");
+        NewRichCapitalLabel.Text = I18n.T("ui.recommended");
+        RichFeeLabel.Text = I18n.T("ui.entry_fee");
+        RichCapitalLabel.Text = I18n.T("ui.recommended");
+
+        CommonFee.Text = "0";
+        CommonCapital.Text = "300,000";
+        NewRichFee.Text = "50,000";
+        NewRichCapital.Text = "4,000,000";
+        RichFee.Text = "100,000";
+        RichCapital.Text = "8,000,000";
+
+        CommonButton.Content = I18n.T("ui.match");
+        NewRichButton.Content = I18n.T("ui.match");
+        RichButton.Content = I18n.T("ui.match");
+        GalleryButton.Content = I18n.T("ui.gallery");
+        // 强调色描边
+        SettingsButton.BorderBrush = Theme.Line;
+        WinRateLabel.Foreground = Theme.TextSecondary;
+        NetLabel.Foreground = Theme.TextSecondary;
+        BestLabel.Foreground = Theme.TextSecondary;
+    }
+
+    public static string ModeKey(string modeId) => modeId switch
+    {
+        ProbabilityStore.Common => "mode_common",
+        ProbabilityStore.Rich => "mode_rich",
+        _ => "mode_newrich",
+    };
+
+    private void OnBackClick(object sender, RoutedEventArgs e)
+    {
+        // 主界面就是最外层，返回键不做跳转
+    }
+
+        private void OnGalleryClick(object sender, RoutedEventArgs e)
+    {
+        App.CurrentWindow?.NavigateTo("catalog");
+    }
+
+private void OnSettingsClick(object sender, RoutedEventArgs e)
+    {
+        App.CurrentWindow?.NavigateTo("settings");
+    }
+
+    // 场次现在由画面自动识别（黄绿描边），点哪张卡都进同一个局内界面，
+    // 用哪个场次的概率以 StatsData.Mode 为准，不再由点击的卡片决定。
+    private void OnCommonClick(object sender, RoutedEventArgs e) => Start(StatsData.Current.Mode);
+    private void OnNewRichClick(object sender, RoutedEventArgs e) => Start(StatsData.Current.Mode);
+    private void OnRichClick(object sender, RoutedEventArgs e) => Start(StatsData.Current.Mode);
+
+    private void Start(string mode)
+    {
+        StatsData.Current.Mode = mode;
+        StatsData.Current.Save();
+        App.CurrentWindow?.NavigateTo("auction");
+    }
+
+    private void OnMatchClick(object sender, RoutedEventArgs e)
+    {
+        Start(StatsData.Current.Mode);
+    }
+}

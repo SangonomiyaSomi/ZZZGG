@@ -1,0 +1,711 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using DukeApp.Core;
+using DukeApp.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using OpenCvSharp;
+using XamlGrid = Microsoft.UI.Xaml.Controls.Grid;
+
+namespace DukeApp.Pages;
+
+public sealed partial class AuctionPage : Page
+{
+    private sealed class StatRow
+    {
+        public string Key = "";
+        public string Label = "";
+        public string Quality = "";
+        public bool IsType;
+        public int Items;
+        public long Value;
+        public int Cells;
+
+        // 玩家手填过的格子，本局内不再被识别结果覆盖
+        public bool ItemsManual;
+        public bool ValueManual;
+        public bool CellsManual;
+
+        public long Avg => Items > 0 ? Value / Items : 0;
+    }
+
+    private readonly List<StatRow> _rarityRows = new();
+    private readonly List<StatRow> _typeRows = new();
+    private CancellationTokenSource? _cts;
+    private string _signature = "";
+    private string _settleSignature = "";
+    private bool _settleLearned;
+    private string? _pendingMode;
+    private DateTime _lastOcr = DateTime.MinValue;
+    private IReadOnlyList<Item> _pool = Array.Empty<Item>();
+    private Dictionary<string, double> _hues = new();
+    private bool _loaded;
+
+    public AuctionPage()
+    {
+        InitializeComponent();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        Theme.Changed += OnThemeChanged;
+        I18n.Changed += OnThemeChanged;
+        BuildTables();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_loaded) return;
+        _loaded = true;
+        RefreshLabels();
+        StartPolling();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _cts?.Cancel();
+    }
+
+    private void OnThemeChanged()
+    {
+        if (DispatcherQueue.HasThreadAccess) RefreshLabels();
+        else DispatcherQueue.TryEnqueue(RefreshLabels);
+    }
+
+    private void BuildTables()
+    {
+        foreach (var q in ProbabilityStore.Qualities)
+        {
+            _rarityRows.Add(new StatRow { Key = q, Label = q, Quality = q });
+        }
+        var types = new[] { "战术装备", "工业物资", "珠宝饰品", "音像文件", "收藏纪念", "日用服饰" };
+        foreach (var t in types)
+        {
+            _typeRows.Add(new StatRow { Key = t, Label = t, IsType = true });
+        }
+    }
+
+    private void RefreshLabels()
+    {
+        Root.Background = Theme.Brush(Theme.Background);
+        ExpectedTitle.Text = I18n.T("ui.expected");
+        LowLabel.Text = I18n.T("ui.conservative");
+        CapLabel.Text = I18n.T("ui.cap");
+        RefLabel.Text = I18n.T("ui.reference");
+        RefValue.Text = "—";
+        HdrItems.Text = I18n.T("ui.total_items");
+        HdrValue.Text = I18n.T("ui.total_value");
+        HdrAvg.Text = I18n.T("ui.avg_price");
+        HdrCells.Text = I18n.T("ui.total_cells");
+        RaritySection.Text = I18n.T("ui.rarity");
+        TypeSection.Text = I18n.T("ui.type");
+        EditHint.Text = I18n.T("ui.edit_hint");
+        ColPos.Text = I18n.T("ui.position");
+        ColOutline.Text = I18n.T("ui.outline");
+        ColQuality.Text = I18n.T("ui.quality");
+        ColNote.Text = I18n.T("ui.note");
+        ColExpected.Text = I18n.T("ui.expected_value");
+        BackButton.Content = "\u21A9";
+        SettingsButton.Content = "!";
+        UpdateRoundText();
+        RebuildTableViews();
+    }
+
+    private void UpdateRoundText()
+    {
+        var stats = StatsData.Current;
+        RoundText.Text = I18n.T("ui.mode_now", I18n.T("ui." + MainPage.ModeKey(stats.Mode)));
+    }
+
+    private void StartPolling()
+    {
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+
+        Task.Run(async () =>
+        {
+            try
+            {
+                var db = Database.Find();
+                _pool = db is null ? new List<Item>() : Database.LoadItems(db);
+                _hues = db is null ? new Dictionary<string, double>() : Database.LoadQualityHues(db);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    StatusText.Text = I18n.T("ui.loaded", _pool.Count);
+                });
+
+                var debugImage = Environment.GetEnvironmentVariable("DUKE_IMAGE");
+                while (!token.IsCancellationRequested)
+                {
+                    Mat? frame = null;
+                    ScanResult? scan = null;
+                    (long Low, long High)? valuation = null;
+                    long? boxValue = null;
+                    long? winnerCost = null;
+                    try
+                    {
+                        frame = !string.IsNullOrEmpty(debugImage)
+                            ? Cv2.ImRead(debugImage, ImreadModes.Color)
+                            : ScreenCapture.Grab();
+
+                        // 先用 ~10ms 判断是不是已经回到场次选择界面。是的话不必做整板识别（省 ~160ms），
+                        // 这样从「点继续」到窗口切回主界面能压在 0.5 秒内。
+                        var lobby = frame is null || frame.Empty() ? null : ModeDetector.Detect(frame);
+                        if (lobby is not null && _settleLearned)
+                        {
+                            if (lobby == _pendingMode)
+                            {
+                                DispatcherQueue.TryEnqueue(() => App.CurrentWindow?.NavigateTo("main"));
+                                frame?.Dispose();
+                                continue;
+                            }
+
+                            _pendingMode = lobby;
+                            await Task.Delay(60, token).ConfigureAwait(false);
+                            frame?.Dispose();
+                            continue;
+                        }
+                        _pendingMode = null;
+
+                        scan = Scanner.ReadBoard(frame!, _pool, _hues);
+                        if (scan is { Kind: BoardKind.Auction })
+                        {
+                            // 板面变了立刻 OCR；板面没变但隔了 1.5 秒也重读一次，
+                            // 因为参考估值会跟着回合推进自己变，不对应板面变化
+                            if (scan.Signature != _signature
+                                || (DateTime.UtcNow - _lastOcr).TotalSeconds >= 1.5)
+                            {
+                                valuation = ValuationReader.Read(frame!);
+                                _lastOcr = DateTime.UtcNow;
+                            }
+                        }
+                        else if (scan is { Kind: BoardKind.Settlement })
+                        {
+                            // 结算数字在「关闭弹窗」或「出价/收拍」时都可能被放大，别去抖
+                            if (!_settleLearned)
+                            {
+                                boxValue = ValuationReader.ReadSettlementValue(frame!);
+                                winnerCost = ValuationReader.ReadWinnerCost(frame!);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // 抓屏失败就等下一轮
+                    }
+
+                    if (scan is not null)
+                    {
+                        _pendingMode = null;
+                        if (scan.Kind == BoardKind.Settlement)
+                        {
+                            // 结算界面：同一局只学一次
+                            if (!_settleLearned && scan.Signature != _settleSignature)
+                            {
+                                _settleSignature = scan.Signature;
+                                _settleLearned = true;
+                                LearnFromSettlement(scan, boxValue, winnerCost);
+                            }
+                        }
+                        else
+                        {
+                            _settleLearned = false;
+                            var sig = scan.Signature;
+                            if (sig != _signature)
+                            {
+                                _signature = sig;
+                                var captured = scan;
+                                var value = valuation;
+                                DispatcherQueue.TryEnqueue(() => Render(captured, value));
+                            }
+                            else if (valuation is { } fresh)
+                            {
+                                // 板面没变，但游戏给的参考估值变了，单独刷新那一块
+                                DispatcherQueue.TryEnqueue(() =>
+                                    RefValue.Text = $"{fresh.Low:N0} ~ {fresh.High:N0}");
+                            }
+                        }
+                    }
+                    // 识别不到板面就什么都不做：过场动画期间界面保持不变，等下一帧
+
+                    await Task.Delay(60, token).ConfigureAwait(false);
+                    frame?.Dispose();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, token);
+    }
+
+    /// <summary>结算界面：统计本局各品质件数与总占格，修正概率，然后回主界面。</summary>
+    private void LearnFromSettlement(ScanResult scan, long? boxValue, long? winnerCost)
+    {
+        var (counts, cells, items) = Scanner.Summarize(scan.Board);
+        var stats = StatsData.Current;
+        ProbabilityStore.Learn(stats.Mode, counts, cells);
+
+        var poolList = _pool.ToList();
+        var expected = (long)Valuation.Advice(scan.Board.Items
+            .Select(i => Valuation.EstimateFor(poolList, Scanner.ToObservation(i)))
+            .ToList()).Expected;
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            StatusText.Text = I18n.T("ui.settle_learned", items);
+            // 学完之后先别让主界面把同一张结算图再抓回来
+            if (App.CurrentWindow is not null)
+                App.CurrentWindow.SuppressAutoJumpUntil = DateTime.Now.AddSeconds(12);
+            // 新的一局：手填保护清零
+            ResetManualFlags();
+            _ = ShowSettlementDialogAsync(expected, boxValue, winnerCost, items);
+        });
+    }
+
+    private void ResetManualFlags()
+    {
+        foreach (var row in _rarityRows.Concat(_typeRows))
+        {
+            row.ItemsManual = false;
+            row.ValueManual = false;
+            row.CellsManual = false;
+        }
+    }
+
+    /// <summary>结算学完弹个小窗，顺便把游戏给的真实盲盒价值和我们的估值摆在一起对比。</summary>
+    private async Task ShowSettlementDialogAsync(long expected, long? boxValue, long? winnerCost, int items)
+    {
+        var panel = new StackPanel { Spacing = 10, MinWidth = 280 };
+
+        var expectedText = new TextBlock
+        {
+            Text = I18n.T("ui.expected"),
+            FontSize = 12,
+            Foreground = Theme.Brush("#8A9098"),
+        };
+        var expectedValue = new TextBlock
+        {
+            Text = expected.ToString("N0"),
+            FontSize = 22,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = Theme.Brush("#7FB0E0"),
+        };
+        var boxText = new TextBlock
+        {
+            Text = I18n.T("ui.box_value"),
+            FontSize = 12,
+            Foreground = Theme.Brush("#8A9098"),
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        var boxNumber = new TextBlock
+        {
+            Text = boxValue is { } v ? v.ToString("N0") : "—",
+            FontSize = 22,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = Theme.Brush("#E8E8E8"),
+        };
+        var hint = new TextBlock
+        {
+            Text = I18n.T("ui.settle_learned", items),
+            FontSize = 12,
+            Foreground = Theme.Brush("#C9A227"),
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        // 盈亏 = 盲盒价值 − 获拍者花费（读不到就显示占位）
+        long? profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : null;
+        var profitText = new TextBlock
+        {
+            Text = I18n.T("ui.profit"),
+            FontSize = 12,
+            Foreground = Theme.Brush("#8A9098"),
+        };
+        var profitNumber = new TextBlock
+        {
+            Text = profit is { } p ? (p >= 0 ? "+" : "") + p.ToString("N0") : "—",
+            FontSize = 40,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = Theme.Brush((profit ?? 0) >= 0 ? "#5FD38D" : "#E5484D"),
+        };
+
+        panel.Children.Add(profitText);
+        panel.Children.Add(profitNumber);
+        panel.Children.Add(expectedText);
+        panel.Children.Add(expectedValue);
+        panel.Children.Add(boxText);
+        panel.Children.Add(boxNumber);
+        panel.Children.Add(hint);
+
+        var dialog = new ContentDialog
+        {
+            Title = I18n.T("ui.settle_done_title"),
+            Content = panel,
+            CloseButtonText = I18n.T("ui.close"),
+            XamlRoot = XamlRoot,
+            RequestedTheme = ElementTheme.Dark,
+        };
+
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch
+        {
+            // 同时有别的弹窗时忽略
+        }
+    }
+
+    private void Render(ScanResult scan, (long Low, long High)? valuation = null)
+    {
+        var stats = StatsData.Current;
+        var poolList = _pool.ToList();
+        var estimates = scan.Board.Items
+            .Select(i => Valuation.EstimateFor(poolList, Scanner.ToObservation(i)))
+            .ToList();
+        var advice = Valuation.Advice(estimates, 0.8);
+
+        var expected = advice.Expected;
+        var conservative = advice.Conservative;
+        var cap = advice.BidCap;
+
+        // 统计表自动填：品质已知的块计入对应行
+        foreach (var row in _rarityRows)
+        {
+            var matched = scan.Board.Items.Where(i => i.Quality == row.Key).ToList();
+            // 玩家自己填过的格子本局内不能被识别结果改回去
+            if (!row.ItemsManual) row.Items = matched.Count;
+            if (!row.CellsManual) row.Cells = matched.Sum(i => i.AreaCells);
+        }
+        // 类型行同理，靠格子里的剪影图标认出来
+        foreach (var row in _typeRows)
+        {
+            var matched = scan.Board.Items.Where(i => i.Type == row.Key).ToList();
+            if (!row.ItemsManual) row.Items = matched.Count;
+            if (!row.CellsManual) row.Cells = matched.Sum(i => i.AreaCells);
+        }
+
+        var tableValue = _rarityRows.Sum(r => r.Value);
+        var final = tableValue > 0 ? Math.Max(expected, tableValue) : expected;
+
+        ExpectedValue.Text = final.ToString("N0");
+        LowValue.Text = conservative.ToString("N0");
+        CapValue.Text = cap.ToString("N0");
+        RefValue.Text = valuation is { } range
+            ? $"{range.Low:N0} ~ {range.High:N0}"
+            : "—";
+        var typed = scan.Board.Items.Count(i => i.Type is not null);
+        StatusText.Text = I18n.T("ui.recognized", scan.Board.Items.Count)
+            + (typed > 0 ? $" · {I18n.T("ui.type_recognized", typed)}" : "")
+            + (tableValue > 0 ? " · " + I18n.T("ui.weighted_hint") : " · " + I18n.T("ui.uniform_hint"));
+
+        RenderItems(scan);
+        RebuildTableViews();
+    }
+
+    private void RenderItems(ScanResult scan)
+    {
+        ItemList.Items.Clear();
+        var ordered = scan.Board.Items
+            .OrderBy(i => i.Row).ThenBy(i => i.Col)
+            .Select(i => new
+            {
+                Item = i,
+                Estimate = Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(i)),
+            })
+            .ToList();
+
+        foreach (var row in ordered)
+        {
+            var item = row.Item;
+            var grid = new XamlGrid { Margin = new Thickness(8, 1, 8, 1) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
+
+            var pos = new TextBlock
+            {
+                Text = $"c{row.Item.Col}r{row.Item.Row}",
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11,
+                Foreground = Theme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var size = new TextBlock
+            {
+                Text = item.OutlineKnown ? $"{item.SpanCols}x{item.SpanRows}" : $"{item.SpanCols}x{item.SpanRows}",
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11,
+                Foreground = Theme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var badge = new Border
+            {
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(4),
+                Background = Theme.QualityBrush(item.Quality ?? "?"),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            badge.Child = new TextBlock
+            {
+                Text = item.Quality ?? "?",
+                FontSize = 11,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = Theme.TextOn(Theme.QualityHex(item.Quality ?? "?")),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var note = new TextBlock
+            {
+                Text = item.Quality is null ? I18n.T("ui.quality_unknown")
+                    : item.OutlineKnown ? "" : I18n.T("ui.outline_unknown"),
+                FontSize = 10,
+                Foreground = Theme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+
+            var value = new TextBlock
+            {
+                Text = row.Estimate.Expected.ToString("N0"),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11,
+                Foreground = Theme.TextPrimary,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            XamlGrid.SetColumn(pos, 0);
+            XamlGrid.SetColumn(size, 1);
+            XamlGrid.SetColumn(badge, 2);
+            XamlGrid.SetColumn(note, 3);
+            XamlGrid.SetColumn(value, 4);
+            grid.Children.Add(pos);
+            grid.Children.Add(size);
+            grid.Children.Add(badge);
+            grid.Children.Add(note);
+            grid.Children.Add(value);
+            ItemList.Items.Add(grid);
+        }
+    }
+
+    private void RebuildTableViews()
+    {
+        RarityTable.Items.Clear();
+        foreach (var row in _rarityRows) RarityTable.Items.Add(MakeRow(row, false));
+
+        TypeTable.Items.Clear();
+        foreach (var row in _typeRows) TypeTable.Items.Add(MakeRow(row, true));
+    }
+
+    private UIElement MakeRow(StatRow row, bool isType)
+    {
+        var grid = new XamlGrid { Margin = new Thickness(0, 1, 0, 1), Height = 26 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+        for (var i = 0; i < 4; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var labelPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        if (!isType)
+        {
+            var dot = new Border
+            {
+                Width = 14,
+                Height = 14,
+                CornerRadius = new CornerRadius(3),
+                Background = Theme.QualityBrush(row.Quality),
+            };
+            labelPanel.Children.Add(dot);
+        }
+        else if (LoadTypeIcon(row.Key) is { } icon)
+        {
+            // 游戏里类型只有图标没有字，这里也把图标补上
+            labelPanel.Children.Add(new Image
+            {
+                Source = icon,
+                Width = 14,
+                Height = 14,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        labelPanel.Children.Add(new TextBlock
+        {
+            Text = isType ? TypeLabel(row.Key) : row.Label,
+            FontSize = 12,
+            Foreground = Theme.TextPrimary,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+
+        XamlGrid.SetColumn(labelPanel, 0);
+        grid.Children.Add(labelPanel);
+
+        AddCell(grid, 1, row.Items > 0 ? row.Items.ToString() : I18n.T("ui.unknown"), row, "items");
+        AddCell(grid, 2, row.Value > 0 ? row.Value.ToString("N0") : I18n.T("ui.unknown"), row, "value");
+        AddCell(grid, 3, row.Avg > 0 ? row.Avg.ToString("N0") : I18n.T("ui.unknown"), row, "avg");
+        AddCell(grid, 4, row.Cells > 0 ? row.Cells.ToString() : I18n.T("ui.unknown"), row, "cells");
+
+        return grid;
+    }
+
+    private static readonly Dictionary<string, BitmapImage> TypeIcons = new();
+
+    private static BitmapImage? LoadTypeIcon(string type)
+    {
+        if (TypeIcons.TryGetValue(type, out var hit)) return hit;
+        try
+        {
+            var path = Path.Combine(AppPaths.TypeIconDir, type + ".png");
+            if (!File.Exists(path)) return null;
+
+            var bitmap = new BitmapImage();
+            bitmap.UriSource = new Uri(path);
+            TypeIcons[type] = bitmap;
+            return bitmap;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void AddCell(XamlGrid grid, int column, string text, StatRow row, string field)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            Foreground = Theme.TextPrimary,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        tb.Tapped += async (_, _) => await EditCell(row, field, grid, tb);
+        XamlGrid.SetColumn(tb, column);
+        grid.Children.Add(tb);
+    }
+
+    private async Task EditCell(StatRow row, string field, XamlGrid grid, TextBlock host)
+    {
+        if (field == "avg") return;
+
+        var current = field switch
+        {
+            "items" => row.Items.ToString(),
+            "value" => row.Value.ToString(),
+            _ => row.Cells.ToString(),
+        };
+
+        // 就地编辑：点一下把文本换成输入框，回车/点别处提交，Esc 取消
+        var column = XamlGrid.GetColumn(host);
+        var index = grid.Children.IndexOf(host);
+        var tcs = new TaskCompletionSource<bool>();
+
+        var box = new TextBox
+        {
+            Text = current,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            TextAlignment = TextAlignment.Center,
+            Padding = new Thickness(0, 0, 0, 0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.AccentBrush,
+            Background = Theme.Brush("#22262D"),
+            Foreground = Theme.TextPrimary,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        box.Loaded += (_, _) =>
+        {
+            box.Focus(FocusState.Programmatic);
+            box.SelectAll();      // 进来就全选，直接打字即可覆盖
+        };
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                e.Handled = true;
+                tcs.TrySetResult(true);
+            }
+            else if (e.Key == Windows.System.VirtualKey.Escape)
+            {
+                e.Handled = true;
+                tcs.TrySetResult(false);
+            }
+        };
+        box.LostFocus += (_, _) => tcs.TrySetResult(true);
+
+        if (index >= 0)
+        {
+            grid.Children.RemoveAt(index);
+            grid.Children.Insert(index, box);
+        }
+        else
+        {
+            grid.Children.Add(box);
+        }
+        XamlGrid.SetColumn(box, column);
+
+        var commit = await tcs.Task;
+
+        grid.Children.Remove(box);
+        if (index >= 0) grid.Children.Insert(index, host);
+        else grid.Children.Add(host);
+        XamlGrid.SetColumn(host, column);
+
+        if (!commit) return;
+        if (!long.TryParse(box.Text.Trim(), out var number) || number < 0) return;
+
+        switch (field)
+        {
+            case "items":
+                row.Items = (int)number;
+                row.ItemsManual = true;
+                break;
+            case "value":
+                row.Value = number;
+                row.ValueManual = true;
+                break;
+            default:
+                row.Cells = (int)number;
+                row.CellsManual = true;
+                break;
+        }
+        RebuildTableViews();
+        UpdateTotalsOnly();
+    }
+
+    private void UpdateTotalsOnly()
+    {
+        var tableValue = _rarityRows.Sum(r => r.Value);
+        if (tableValue > 0)
+        {
+            ExpectedValue.Text = tableValue.ToString("N0");
+            StatusText.Text = I18n.T("ui.weighted_hint");
+        }
+    }
+
+    private static string TypeLabel(string key) => I18n.T("ui.type_" + key) is var t && t.StartsWith("ui.") ? key : t;
+
+    private async void OnBackClick(object sender, RoutedEventArgs e)
+    {
+        if (App.CurrentWindow is not { } window) return;
+        if (await window.ConfirmLeaveAuctionAsync()) window.NavigateTo("main");
+    }
+
+    private void OnSettingsClick(object sender, RoutedEventArgs e) => App.CurrentWindow?.NavigateTo("settings");
+}
