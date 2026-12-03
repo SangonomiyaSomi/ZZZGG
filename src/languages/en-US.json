@@ -61,7 +61,8 @@
     "confirm_leave_body": "Everything detected and typed in this round will be lost. Return to the hall selection?",
     "confirm_leave_ok": "Leave",
     "cancel": "Cancel",
-    "profit": "Profit"
+    "profit": "Profit",
+    "winner_cost": "Winner paid"
   },
   "settings": {
     "title": "Settings",

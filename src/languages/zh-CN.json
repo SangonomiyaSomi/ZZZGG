@@ -61,7 +61,8 @@
     "confirm_leave_body": "离开后本局已识别和手填的数据都会丢，确定回到场次选择界面吗？",
     "confirm_leave_ok": "确定离开",
     "cancel": "取消",
-    "profit": "盈亏"
+    "profit": "盈亏",
+    "winner_cost": "获拍者花费"
   },
   "settings": {
     "title": "设置",

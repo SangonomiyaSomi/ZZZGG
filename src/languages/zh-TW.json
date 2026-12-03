@@ -61,7 +61,8 @@
     "confirm_leave_body": "離開後本局已辨識和手填的資料都會遺失，確定回到場次選擇介面嗎？",
     "confirm_leave_ok": "確定離開",
     "cancel": "取消",
-    "profit": "盈虧"
+    "profit": "盈虧",
+    "winner_cost": "獲拍者花費"
   },
   "settings": {
     "title": "設定",

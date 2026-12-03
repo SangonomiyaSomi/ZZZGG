@@ -61,7 +61,8 @@
     "confirm_leave_body": "この局で認識・入力したデータは失われます。場面選択に戻りますか？",
     "confirm_leave_ok": "離れる",
     "cancel": "キャンセル",
-    "profit": "損益"
+    "profit": "損益",
+    "winner_cost": "落札額"
   },
   "settings": {
     "title": "設定",

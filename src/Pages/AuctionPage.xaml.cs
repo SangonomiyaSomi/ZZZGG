@@ -225,7 +225,14 @@ public sealed partial class AuctionPage : Page
                             _settleSeenAt ??= DateTime.UtcNow;
                             var settleWaited =
                                 (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 2.0;
-                            if (!_settleLearned && settleWaited && scan.Signature != _settleSignature)
+
+                            // 两个数字都读到才学习；8 秒还读不齐就不等了，先把数量学掉
+                            var haveNumbers = boxValue is not null && winnerCost is not null;
+                            var giveUp = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 8.0;
+
+                            if (!_settleLearned && settleWaited
+                                && scan.Signature != _settleSignature
+                                && (haveNumbers || giveUp))
                             {
                                 _settleSignature = scan.Signature;
                                 _settleLearned = true;
@@ -338,6 +345,19 @@ public sealed partial class AuctionPage : Page
             FontFamily = new FontFamily("Consolas"),
             Foreground = Theme.Brush("#E8E8E8"),
         };
+        var costText = new TextBlock
+        {
+            Text = I18n.T("ui.winner_cost"),
+            FontSize = 12,
+            Foreground = Theme.Brush("#8A9098"),
+        };
+        var costNumber = new TextBlock
+        {
+            Text = winnerCost is { } w ? w.ToString("N0") : "—",
+            FontSize = 22,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = Theme.Brush("#E8E8E8"),
+        };
         var hint = new TextBlock
         {
             Text = I18n.T("ui.settle_learned", items),
@@ -346,7 +366,7 @@ public sealed partial class AuctionPage : Page
             TextWrapping = TextWrapping.Wrap,
         };
 
-        // 盈亏 = 盲盒价值 − 获拍者花费（读不到就显示占位）
+        // 盈亏 = 盲盒价值 − 获拍者花费。不看获拍者是 1P 还是电脑，这一局的实际成交价就是花费
         long? profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : null;
         var profitText = new TextBlock
         {
@@ -362,12 +382,26 @@ public sealed partial class AuctionPage : Page
             Foreground = Theme.Brush((profit ?? 0) >= 0 ? "#5FD38D" : "#E5484D"),
         };
 
+        // 盲盒价值和获拍者花费并排，同一高度
+        var valueRow = new XamlGrid { ColumnSpacing = 12 };
+        valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var boxBlock = new StackPanel { Spacing = 2 };
+        boxBlock.Children.Add(boxText);
+        boxBlock.Children.Add(boxNumber);
+        var costBlock = new StackPanel { Spacing = 2 };
+        costBlock.Children.Add(costText);
+        costBlock.Children.Add(costNumber);
+        valueRow.Children.Add(boxBlock);
+        XamlGrid.SetColumn(boxBlock, 0);
+        valueRow.Children.Add(costBlock);
+        XamlGrid.SetColumn(costBlock, 1);
+
         panel.Children.Add(profitText);
         panel.Children.Add(profitNumber);
         panel.Children.Add(expectedText);
         panel.Children.Add(expectedValue);
-        panel.Children.Add(boxText);
-        panel.Children.Add(boxNumber);
+        panel.Children.Add(valueRow);
         panel.Children.Add(hint);
 
         var dialog = new ContentDialog
