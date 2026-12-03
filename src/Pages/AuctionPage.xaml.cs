@@ -42,6 +42,10 @@ public sealed partial class AuctionPage : Page
     private string _signature = "";
     private string _settleSignature = "";
     private bool _settleLearned;
+    private DateTime? _settleSeenAt;
+    private DateTime _settleOcrAt = DateTime.MinValue;
+    private long? _lastBoxValue;
+    private long? _lastWinnerCost;
     private string? _pendingMode;
     private DateTime _lastOcr = DateTime.MinValue;
     private IReadOnlyList<Item> _pool = Array.Empty<Item>();
@@ -187,12 +191,24 @@ public sealed partial class AuctionPage : Page
                         }
                         else if (scan is { Kind: BoardKind.Settlement })
                         {
-                            // 结算数字在「关闭弹窗」或「出价/收拍」时都可能被放大，别去抖
-                            if (!_settleLearned)
+                            // 结算画面的藏品是一件一件飞进来的，数字也是最后才亮。
+                            // 先等玩家把动画跳过去（点「下一页」），满 2 秒再读；读不到就每 0.5 秒重试。
+                            _settleSeenAt ??= DateTime.UtcNow;
+                            var waited = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 2.0;
+                            if (!_settleLearned && waited
+                                && (DateTime.UtcNow - _settleOcrAt).TotalSeconds >= 0.5)
                             {
+                                _settleOcrAt = DateTime.UtcNow;
                                 boxValue = ValuationReader.ReadSettlementValue(frame!);
                                 winnerCost = ValuationReader.ReadWinnerCost(frame!);
+
+                                // 记住最后读到的一次，后面那帧没读出来也别丢
+                                if (boxValue is not null) _lastBoxValue = boxValue;
+                                if (winnerCost is not null) _lastWinnerCost = winnerCost;
                             }
+
+                            boxValue ??= _lastBoxValue;
+                            winnerCost ??= _lastWinnerCost;
                         }
                     }
                     catch
@@ -205,8 +221,11 @@ public sealed partial class AuctionPage : Page
                         _pendingMode = null;
                         if (scan.Kind == BoardKind.Settlement)
                         {
-                            // 结算界面：同一局只学一次
-                            if (!_settleLearned && scan.Signature != _settleSignature)
+                            // 结算界面：等满 2 秒、同一局只学一次
+                            _settleSeenAt ??= DateTime.UtcNow;
+                            var settleWaited =
+                                (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 2.0;
+                            if (!_settleLearned && settleWaited && scan.Signature != _settleSignature)
                             {
                                 _settleSignature = scan.Signature;
                                 _settleLearned = true;
@@ -215,7 +234,16 @@ public sealed partial class AuctionPage : Page
                         }
                         else
                         {
+                            if (_settleLearned)
+                            {
+                                // 刚结束一局，清掉上一局的数字，免得下一局 OCR 失败时被沿用
+                                _lastBoxValue = null;
+                                _lastWinnerCost = null;
+                                _settleOcrAt = DateTime.MinValue;
+                            }
+
                             _settleLearned = false;
+                            _settleSeenAt = null;
                             var sig = scan.Signature;
                             if (sig != _signature)
                             {

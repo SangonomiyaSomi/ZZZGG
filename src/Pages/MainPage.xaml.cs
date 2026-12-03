@@ -89,7 +89,8 @@ public sealed partial class MainPage : Page
 
                     // 进局检测：单帧命中就切，进局是安全动作，不用两帧确认
                     var scan = Scanner.ReadBoard(mat, _pool, _hues, 8);
-                    if (scan is null) continue;
+                    // 只有「局内板面」才从主界面切进去；结算画面不归这里管
+                    if (scan is not { Kind: BoardKind.Auction }) continue;
                     DispatcherQueue.TryEnqueue(() =>
                     {
                         if (App.CurrentWindow is { CurrentPage: "main" })
