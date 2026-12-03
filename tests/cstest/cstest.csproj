@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>CoreTest</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 直接链接 WinUI 项目里的 Core 源码，保证测的就是正在用的那份。
+         ValuationReader 依赖 WinRT OCR，控制台测试用不到，排除。 -->
+    <Compile Include="..\..\src\Core\*.cs" LinkBase="Core"
+             Exclude="..\..\src\Core\ValuationReader.cs;..\..\src\Core\ModeDetector.cs" />
+    <Compile Include="..\..\src\Services\AppPaths.cs" LinkBase="Services" />
+    <PackageReference Include="OpenCvSharp4" Version="4.10.0.20240616" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.10.0.20240616" />
+    <PackageReference Include="System.Data.OleDb" Version="9.0.0" />
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+  </ItemGroup>
+</Project>

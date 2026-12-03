@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenCvSharp;
+
+namespace DukeApp.Core;
+
+public sealed class ScanResult
+{
+    public required BoardResult Board { get; init; }
+    public required List<Estimate> Estimates { get; init; }
+    public double Expected { get; init; }
+    public double Conservative { get; init; }
+    public double BidCap { get; init; }
+
+    /// <summary>用的还是均匀分布（爆率没录）时为 true。</summary>
+    public bool Uniform { get; init; }
+
+    /// <summary>这块板是局内拍卖界面还是结算界面。</summary>
+    public BoardKind Kind { get; init; } = BoardKind.Auction;
+
+    /// <summary>识别结果的指纹，用于判断画面是否变化。</summary>
+    public string Signature { get; init; } = "";
+}
+
+public enum BoardKind
+{
+    /// <summary>局内拍卖：板面在左侧，右侧是线索面板。</summary>
+    Auction,
+
+    /// <summary>结算界面：右侧整块藏品阵列。</summary>
+    Settlement,
+}
+
+/// <summary>截图 → 板面识别 → 估值。对应 Python 版 app/live.py 的 read_board。</summary>
+public static class Scanner
+{
+    public static ScanResult? ReadBoard(
+        Mat bgr, IReadOnlyList<Item> pool, Dictionary<string, double> qualityHues, int minItems = 8)
+    {
+        var auction = TryRead(bgr, pool, qualityHues, BoardLocator.AuctionRoi, minItems, BoardKind.Auction);
+        if (auction is not null) return auction;
+
+        return TryRead(bgr, pool, qualityHues, BoardLocator.SettlementRoi, 12, BoardKind.Settlement);
+    }
+
+    private static ScanResult? TryRead(
+        Mat bgr,
+        IReadOnlyList<Item> pool,
+        Dictionary<string, double> qualityHues,
+        BoardLocator.Roi roi,
+        int minItems,
+        BoardKind kind)
+    {
+        var grid = BoardLocator.FindGrid(bgr, 12, 10, roi);
+        if (grid is null) return null;
+
+        // 局内板面宽度大约占画面 30%~75%；结算界面不受这条约束
+        if (kind == BoardKind.Auction)
+        {
+            var boardRatio = grid.PitchX * grid.Cols / bgr.Cols;
+            if (boardRatio < 0.30 || boardRatio > 0.75) return null;
+        }
+
+        // 板面必须完整落在画面内：四周被裁掉一半的截图识别出来的格子是错的，宁可不用
+        if (!IsComplete(grid, bgr.Cols, bgr.Rows)) return null;
+
+        // 回合过场会盖一条横跨全屏的金色横幅，把棋盘遮掉一半，这时板面根本不是完整的
+        if (HasFullWidthBanner(bgr)) return null;
+
+        var board = TileAnalyzer.Analyze(bgr, grid, qualityHues);
+        if (board.Items.Count < minItems) return null;
+
+        // 画面必须真的是「一整个盲盒」：
+        // ① 游戏里最大藏品是 3×4，出现 5 格以上的块，说明把横幅/光效当成藏品了；
+        if (board.Items.Any(i => i.SpanCols > 4 || i.SpanRows > 4)) return null;
+        // ② 一局 19~25 件，超过 40 件一定是误检；
+        if (board.Items.Count > 40) return null;
+        // ③ 已识别块占板面的比例，正常在 45%~55%，过少说明板面被遮挡或压得太暗。
+        var covered = board.Items.Sum(i => i.AreaCells) / (double)(grid.Cols * grid.Rows);
+        if (covered < 0.20 || covered > 0.90) return null;
+
+        var estimates = board.Items
+            .Select(item => Valuation.EstimateFor(pool.ToList(), ToObservation(item)))
+            .ToList();
+        var (expected, conservative, bidCap) = Valuation.Advice(estimates);
+
+        return new ScanResult
+        {
+            Board = board,
+            Estimates = estimates,
+            Expected = expected,
+            Conservative = conservative,
+            BidCap = bidCap,
+            Uniform = Valuation.CountUniform(estimates) == estimates.Count,
+            Kind = kind,
+            Signature = MakeSignature(board),
+        };
+    }
+
+    /// <summary>12×10 网格是否完整可见（留 3px 容差）。</summary>
+    private static bool IsComplete(Grid grid, int width, int height)
+    {
+        const double tolerance = 3.0;
+        var right = grid.X0 + grid.PitchX * grid.Cols;
+        var bottom = grid.Y0 + grid.PitchY * grid.Rows;
+
+        // 网格是方的：横纵 pitch 差太多说明拟合到了别的图案
+        if (grid.PitchY <= 0 || Math.Abs(grid.PitchX / grid.PitchY - 1.0) > 0.25) return false;
+
+        return grid.X0 >= -tolerance
+               && grid.Y0 >= -tolerance
+               && right <= width + tolerance
+               && bottom <= height + tolerance;
+    }
+
+    /// <summary>画面上半部是否有横跨 60% 以上宽度的高饱和条带（回合过场的金色横幅）。</summary>
+    private static bool HasFullWidthBanner(Mat bgr)
+    {
+        var y0 = (int)(bgr.Rows * 0.28);
+        var y1 = (int)(bgr.Rows * 0.48);
+        var step = 4;
+        var need = bgr.Cols * 0.6 / step;
+
+        for (var y = y0; y < y1; y += 6)
+        {
+            var run = 0;
+            for (var x = 0; x < bgr.Cols; x += step)
+            {
+                var px = bgr.At<Vec3b>(y, x);
+                float b = px.Item0 / 255f, g = px.Item1 / 255f, r = px.Item2 / 255f;
+                var max = Math.Max(b, Math.Max(g, r));
+                var min = Math.Min(b, Math.Min(g, r));
+                var sat = max <= 0.001f ? 0f : (max - min) / max;
+                if (sat > 0.30f && max > 0.45f)
+                {
+                    if (++run >= need) return true;
+                }
+                else
+                {
+                    run = 0;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>结算界面：统计各品质件数与总占格，用于修正概率。</summary>
+    public static (Dictionary<string, int> Counts, int Cells, int Items) Summarize(BoardResult board)
+    {
+        var counts = new Dictionary<string, int>();
+        foreach (var q in ProbabilityQualityOrder) counts[q] = 0;
+
+        var cells = 0;
+        var items = 0;
+        foreach (var item in board.Items)
+        {
+            cells += item.AreaCells;
+            items += 1;
+            if (item.Quality is not null && counts.ContainsKey(item.Quality))
+                counts[item.Quality] += 1;
+        }
+        return (counts, cells, items);
+    }
+
+    private static readonly string[] ProbabilityQualityOrder = { "C", "B", "A", "S", "Z" };
+
+    public static Observation ToObservation(PlacedItem item) => new()
+    {
+        Quality = item.Quality,
+        Category = item.Type,
+        Width = item.OutlineKnown ? item.SpanCols : null,
+        Height = item.OutlineKnown ? item.SpanRows : null,
+        Note = item.Quality is null
+            ? (item.OutlineKnown ? "品质?" : "品质/轮廓?")
+            : (item.OutlineKnown ? "" : "轮廓?"),
+    };
+
+    private static string MakeSignature(BoardResult board)
+    {
+        var parts = board.Items
+            .OrderBy(i => i.Row).ThenBy(i => i.Col)
+            .Select(i => $"{i.Col},{i.Row},{i.SpanCols},{i.SpanRows},{i.Quality ?? "?"},{(i.OutlineKnown ? 1 : 0)}");
+        return string.Join("|", parts);
+    }
+}

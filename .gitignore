@@ -1,0 +1,34 @@
+# ---- 编译产物 ----
+bin/
+obj/
+src/bin/
+src/obj/
+src/publish/
+*.appx
+*.msix
+
+# ---- 运行时生成 ----
+data/
+*.laccdb
+
+# ---- Python ----
+__pycache__/
+*.pyc
+.venv/
+
+# ---- 第三方图鉴仓库（约 950 MB，需要时自行 clone）----
+dukezzz-pages-test-codex-pages-test/
+
+# ---- 本地测试截图与临时脚本 ----
+tests/*.png
+tests/*.webp
+tests/_*.py
+tests/_*.ps1
+
+# ---- 编辑器 / 系统 ----
+.vs/
+.idea/
+.vscode/
+*.user
+Thumbs.db
+desktop.ini

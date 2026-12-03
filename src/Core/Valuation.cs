@@ -1,0 +1,105 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace DukeApp.Core;
+
+/// <summary>
+/// 单块藏品（或整箱）的估值。给定已知线索，候选 = 满足所有已知维度的藏品，
+/// 概率 = 候选爆率归一化（爆率全空则均匀），期望 = Σ 概率 × 价值。
+/// 对应 Python 版 app/valuation.py。
+/// </summary>
+public sealed class Estimate
+{
+    public required Observation Observation { get; init; }
+    public required List<Item> Candidates { get; init; }
+    public required double[] Probabilities { get; init; }
+
+    /// <summary>候选爆率是否全为 0（此时按均匀分布估值）。</summary>
+    public bool Uniform { get; init; }
+
+    public double Expected => Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum();
+
+    public double Low => ValueAt(0.10);
+    public double High => ValueAt(0.90);
+
+    public double ValueAt(double q)
+    {
+        if (Candidates.Count == 0) return 0;
+        var pairs = Candidates.Zip(Probabilities, (it, p) => (it.Value, p))
+            .OrderBy(p => p.Value)
+            .ToArray();
+        var cumulative = 0.0;
+        foreach (var (value, p) in pairs)
+        {
+            cumulative += p;
+            if (cumulative >= q) return value;
+        }
+        return pairs[^1].Value;
+    }
+}
+
+public static class Valuation
+{
+    public static List<Item> FilterCandidates(List<Item> pool, Observation obs)
+    {
+        // 线索越全候选越少，但真出现空集就说明某条线索认错了（类型识别尤其容易错），
+        // 这时候逐级放宽，别让估值直接变 0。
+        var strict = Filter(pool, obs, strictSize: true, strictType: true);
+        if (strict.Count > 0) return strict;
+
+        var looseSize = Filter(pool, obs, strictSize: false, strictType: true);
+        if (looseSize.Count > 0) return looseSize;
+
+        var looseType = Filter(pool, obs, strictSize: true, strictType: false);
+        if (looseType.Count > 0) return looseType;
+
+        return Filter(pool, obs, strictSize: false, strictType: false);
+    }
+
+    private static List<Item> Filter(List<Item> pool, Observation obs, bool strictSize, bool strictType)
+    {
+        var result = new List<Item>();
+        foreach (var item in pool)
+        {
+            if (obs.Quality is not null && item.Quality != obs.Quality) continue;
+            if (strictType && obs.Category is not null && item.Category != obs.Category) continue;
+            if (strictSize && obs.Width is not null && item.Width != obs.Width) continue;
+            if (strictSize && obs.Height is not null && item.Height != obs.Height) continue;
+            result.Add(item);
+        }
+        return result;
+    }
+
+    public static Estimate EstimateFor(List<Item> pool, Observation obs)
+    {
+        var candidates = FilterCandidates(pool, obs);
+        var uniform = !candidates.Any(c => c.DropRate > 0);
+        double[] probs;
+        if (candidates.Count == 0)
+        {
+            probs = Array.Empty<double>();
+        }
+        else if (uniform)
+        {
+            probs = Enumerable.Repeat(1.0 / candidates.Count, candidates.Count).ToArray();
+        }
+        else
+        {
+            var total = candidates.Sum(c => c.DropRate);
+            probs = candidates.Select(c => c.DropRate / total).ToArray();
+        }
+        return new Estimate { Observation = obs, Candidates = candidates, Probabilities = probs, Uniform = uniform };
+    }
+
+    /// <summary>整箱期望 / 保守值（各块 30% 分位之和）/ 建议上限。</summary>
+    public static (double Expected, double Conservative, double BidCap) Advice(
+        IReadOnlyList<Estimate> estimates, double safety = 0.8)
+    {
+        var expected = estimates.Sum(e => e.Expected);
+        var conservative = estimates.Sum(e => e.Candidates.Count == 0 ? 0 : e.ValueAt(0.30));
+        return (expected, conservative, expected * safety);
+    }
+
+    public static int CountUniform(IEnumerable<Estimate> estimates) => estimates.Count(e => e.Uniform);
+}

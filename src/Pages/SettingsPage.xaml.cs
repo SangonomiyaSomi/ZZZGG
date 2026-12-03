@@ -1,0 +1,233 @@
+using System;
+using DukeApp.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
+
+namespace DukeApp.Pages;
+
+public sealed partial class SettingsPage : Page
+{
+    private bool _ready;
+    private bool _syncing;
+
+    public SettingsPage()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => Refresh();
+        I18n.Changed += OnLanguageSwitched;
+    }
+
+    private void OnLanguageSwitched()
+    {
+        if (DispatcherQueue.HasThreadAccess) Refresh();
+        else DispatcherQueue.TryEnqueue(Refresh);
+    }
+
+    private void Refresh()
+    {
+        _ready = false;
+        Root.Background = Theme.Brush(Theme.Background);
+        TitleText.Text = I18n.T("settings.title");
+        LanguageLabel.Text = I18n.T("settings.language");
+        WindowLabel.Text = I18n.T("settings.window");
+        TopmostText.Text = I18n.T("settings.always_on_top");
+        AppearanceLabel.Text = I18n.T("settings.appearance");
+        AccentLabel.Text = I18n.T("settings.accent");
+        BgLabel.Text = I18n.T("settings.bg");
+        AccentHexLabel.Text = "HEX";
+        AccentRgbLabel.Text = "R / G / B";
+        BgHexLabel.Text = "HEX";
+        BgRgbLabel.Text = "R / G / B";
+        ResetLabel.Text = I18n.T("settings.reset_prob");
+        ResetButton.Content = I18n.T("settings.reset_prob");
+        NoteLabel.Text = I18n.T("settings.note");
+        AuthorLabel.Text = I18n.T("settings.author");
+        DisclaimerLabel.Text = I18n.T("settings.disclaimer");
+        NoteText.Text = I18n.T("text.note_text");
+        AuthorText.Text = I18n.T("text.author_text");
+        DisclaimerText.Text = I18n.T("text.disclaimer_text");
+        VersionText.Text = I18n.T("settings.version") + " 1.0.0";
+        BackButton.Content = "\u21A9";
+
+        LanguageBox.Items.Clear();
+        foreach (var code in I18n.Available)
+        {
+            LanguageBox.Items.Add($"{I18n.Names[code]}");
+        }
+        var index = Array.IndexOf(I18n.Available, AppSettings.Current.Language);
+        LanguageBox.SelectedIndex = index < 0 ? 0 : index;
+
+        TopmostSwitch.IsOn = AppSettings.Current.AlwaysOnTop;
+
+        LoadColorInputs(AppSettings.Current.Accent, AppSettings.Current.Background);
+        _ready = true;
+
+        ResetButton.Background = Theme.Panel;
+        ResetButton.BorderBrush = Theme.Line;
+        ResetButton.CornerRadius = new CornerRadius(8);
+        ResetButton.Foreground = Theme.TextPrimary;
+    }
+
+    private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || LanguageBox.SelectedIndex < 0) return;
+        var code = I18n.Available[LanguageBox.SelectedIndex];
+        AppSettings.Current.Language = code;
+        AppSettings.Current.Save();
+        I18n.SetLanguage(code);
+        Theme.Apply(AppSettings.Current.Accent, AppSettings.Current.Background);
+    }
+
+    private void OnTopmostToggled(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        AppSettings.Current.AlwaysOnTop = TopmostSwitch.IsOn;
+        AppSettings.Current.Save();
+        App.CurrentWindow?.SetTopmost(TopmostSwitch.IsOn);
+    }
+
+    // ---------- 颜色：HEX 与 RGB 双向输入，色板只做预览 ----------
+
+    private void LoadColorInputs(string accent, string background)
+    {
+        _syncing = true;
+        AccentHex.Text = accent.ToUpperInvariant();
+        BgHex.Text = background.ToUpperInvariant();
+        WriteRgb(AccentR, AccentG, AccentB, accent);
+        WriteRgb(BgR, BgG, BgB, background);
+        AccentPreview.Background = Theme.Brush(accent);
+        BgPreview.Background = Theme.Brush(background);
+        _syncing = false;
+    }
+
+    private static void WriteRgb(TextBox r, TextBox g, TextBox b, string hex)
+    {
+        var c = Theme.Color(hex);
+        r.Text = c.R.ToString();
+        g.Text = c.G.ToString();
+        b.Text = c.B.ToString();
+    }
+
+    private void OnAccentHexChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_ready || _syncing) return;
+        var hex = NormalizeHex(AccentHex.Text);
+        if (hex == null) return;
+
+        _syncing = true;
+        WriteRgb(AccentR, AccentG, AccentB, hex);
+        _syncing = false;
+        AccentPreview.Background = Theme.Brush(hex);
+
+        AppSettings.Current.Accent = hex;
+        AppSettings.Current.Save();
+        Theme.Apply(hex, AppSettings.Current.Background);
+    }
+
+    private void OnAccentRgbChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_ready || _syncing) return;
+        var hex = ReadRgb(AccentR, AccentG, AccentB);
+        if (hex == null) return;
+
+        _syncing = true;
+        AccentHex.Text = hex;
+        _syncing = false;
+        AccentPreview.Background = Theme.Brush(hex);
+
+        AppSettings.Current.Accent = hex;
+        AppSettings.Current.Save();
+        Theme.Apply(hex, AppSettings.Current.Background);
+    }
+
+    private void OnBgHexChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_ready || _syncing) return;
+        var hex = NormalizeHex(BgHex.Text);
+        if (hex == null) return;
+
+        _syncing = true;
+        WriteRgb(BgR, BgG, BgB, hex);
+        _syncing = false;
+        BgPreview.Background = Theme.Brush(hex);
+
+        AppSettings.Current.Background = hex;
+        AppSettings.Current.Save();
+        Theme.Apply(AppSettings.Current.Accent, hex);
+        Root.Background = Theme.Brush(hex);
+    }
+
+    private void OnBgRgbChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_ready || _syncing) return;
+        var hex = ReadRgb(BgR, BgG, BgB);
+        if (hex == null) return;
+
+        _syncing = true;
+        BgHex.Text = hex;
+        _syncing = false;
+        BgPreview.Background = Theme.Brush(hex);
+
+        AppSettings.Current.Background = hex;
+        AppSettings.Current.Save();
+        Theme.Apply(AppSettings.Current.Accent, hex);
+        Root.Background = Theme.Brush(hex);
+    }
+
+    /// <summary>接受 #RGB / #RRGGBB / 省略 # 的写法。</summary>
+    private static string? NormalizeHex(string raw)
+    {
+        var text = raw.Trim();
+        if (text.StartsWith("#")) text = text[1..];
+        if (text.Length == 3)
+        {
+            text = $"{text[0]}{text[0]}{text[1]}{text[1]}{text[2]}{text[2]}";
+        }
+        if (text.Length != 6) return null;
+        foreach (var ch in text)
+        {
+            if (!Uri.IsHexDigit(ch)) return null;
+        }
+        return "#" + text.ToUpperInvariant();
+    }
+
+    private static string? ReadRgb(TextBox r, TextBox g, TextBox b)
+    {
+        if (!byte.TryParse(r.Text.Trim(), out var rv)) return null;
+        if (!byte.TryParse(g.Text.Trim(), out var gv)) return null;
+        if (!byte.TryParse(b.Text.Trim(), out var bv)) return null;
+        return $"#{rv:X2}{gv:X2}{bv:X2}";
+    }
+
+    private async void OnResetClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = I18n.T("settings.reset_prob"),
+            Content = I18n.T("settings.reset_confirm"),
+            PrimaryButtonText = "OK",
+            CloseButtonText = "取消",
+            XamlRoot = XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        ProbabilityStore.Reset();
+        StatusInfo(I18n.T("settings.reset_done"));
+    }
+
+    private async void StatusInfo(string message)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = I18n.T("settings.title"),
+            Content = message,
+            CloseButtonText = "OK",
+            XamlRoot = XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
+
+    private void OnBackClick(object sender, RoutedEventArgs e) => App.CurrentWindow?.NavigateTo("main");
+}

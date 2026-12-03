@@ -1,0 +1,289 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using OpenCvSharp;
+
+namespace DukeApp.Core;
+
+/// <summary>
+/// 逐格识别：彩色块 = 已知品质；实心灰块 = 品质未知；
+/// 块外框是虚线 = 轮廓未知。对应 Python 版 app/vision/tiles.py。
+/// </summary>
+public static class TileAnalyzer
+{
+    public const double HueTolerance = 25.0;
+    public const int MinBlockArea = 1500;
+
+    public static BoardResult Analyze(Mat bgr, Grid grid, IReadOnlyDictionary<string, double> qualityHues)
+    {
+        var result = new BoardResult { Grid = grid };
+        var (hue, sat, val) = BoardLocator.HsvChannels(bgr);
+        int w = bgr.Cols, h = bgr.Rows;
+
+        DetectColored(grid, qualityHues, result, hue, sat, val, w, h);
+        DetectGray(grid, result, sat, val, w, h);
+        foreach (var item in result.Items)
+        {
+            item.OutlineKnown = !IsDashedBorder(val, w, h, grid, item);
+
+            // 类型图标：形状匹配，认不出就留空
+            var box = new Rect(item.Bbox.X, item.Bbox.Y, item.Bbox.W, item.Bbox.H);
+            if (TypeRecognizer.Recognize(bgr, box) is { } type)
+            {
+                item.Type = type.Type;
+                item.TypeScore = type.Score;
+            }
+        }
+        return result;
+    }
+
+    public static double HueDistance(double a, double b)
+    {
+        var d = Math.Abs(a - b) % 360.0;
+        return d > 180 ? 360 - d : d;
+    }
+
+    public static string? MatchQuality(double hue, IReadOnlyDictionary<string, double> hues)
+    {
+        if (hue < 0 || hues.Count == 0) return null;
+        string? best = null;
+        var bestDist = double.MaxValue;
+        foreach (var (code, h) in hues)
+        {
+            var d = HueDistance(hue, h);
+            if (d < bestDist) { bestDist = d; best = code; }
+        }
+        return bestDist <= HueTolerance ? best : null;
+    }
+
+    private static void DetectColored(Grid grid, IReadOnlyDictionary<string, double> hues, BoardResult result,
+        float[] hue, float[] sat, float[] val, int w, int h)
+    {
+        using var mask = new Mat(h, w, MatType.CV_8UC1);
+        for (int i = 0; i < sat.Length; i++)
+            Marshal.WriteByte(mask.Data, i, (byte)(sat[i] > 0.30 && val[i] > 0.18 ? 255 : 0));
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
+        Cv2.MorphologyEx(mask, mask, MorphTypes.Open, kernel);
+
+        using var labels = new Mat();
+        using var stats = new Mat();
+        using var centroids = new Mat();
+        var n = Cv2.ConnectedComponentsWithStats(mask, labels, stats, centroids,
+            PixelConnectivity.Connectivity8);
+
+        for (int i = 1; i < n; i++)
+        {
+            int x = stats.At<int>(i, 0), y = stats.At<int>(i, 1);
+            int cw = stats.At<int>(i, 2), ch = stats.At<int>(i, 3), area = stats.At<int>(i, 4);
+            if (area < MinBlockArea) continue;
+
+            double cx = x + cw / 2.0, cy = y + ch / 2.0;
+            if (!(0.10 <= cx / w && cx / w <= 0.66 && 0.10 <= cy / h && cy / h <= 0.96)) continue;
+
+            var (col, row, sc, sr) = Locate(grid, cx, cy, cw, ch);
+            if (col < 0 || row < 0 || col + sc > grid.Cols || row + sr > grid.Rows) continue;
+            if (BlockOccupied(result, col, row, sc, sr)) continue;
+
+            var (mh, ms, mv) = MedianHsv(hue, sat, val, w, h, x, y, cw, ch);
+            var quality = MatchQuality(mh, hues);
+            var item = new PlacedItem
+            {
+                Col = col, Row = row, SpanCols = sc, SpanRows = sr,
+                Quality = quality, Hue = mh, Bbox = (x, y, cw, ch),
+            };
+            MarkCells(result, col, row, sc, sr, 1);
+            result.Items.Add(item);
+        }
+    }
+
+    private static void DetectGray(Grid grid, BoardResult result, float[] sat, float[] val, int w, int h)
+    {
+        using var mask = new Mat(h, w, MatType.CV_8UC1, Scalar.Black);
+        for (int i = 0; i < sat.Length; i++)
+            Marshal.WriteByte(mask.Data, i,
+                (byte)(sat[i] < 0.10 && val[i] > 0.30 && val[i] < 0.70 ? 255 : 0));
+
+        // 彩色块本身可能带低饱和的高光，先把它们占的格子抹掉，免得灰块重复
+        foreach (var item in result.Items)
+        {
+            var (x1, y1, x2, y2) = grid.CellBox(item.Col, item.Row);
+            x1 = Math.Clamp(x1, 0, w); y1 = Math.Clamp(y1, 0, h);
+            x2 = Math.Clamp(x2, 0, w); y2 = Math.Clamp(y2, 0, h);
+            if (x2 > x1 && y2 > y1) mask[new Rect(x1, y1, x2 - x1, y2 - y1)].SetTo(Scalar.Black);
+        }
+
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
+        Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
+        Cv2.MorphologyEx(mask, mask, MorphTypes.Open, kernel);
+
+        using var labels = new Mat();
+        using var stats = new Mat();
+        using var centroids = new Mat();
+        var n = Cv2.ConnectedComponentsWithStats(mask, labels, stats, centroids,
+            PixelConnectivity.Connectivity8);
+
+        var minArea = 0.45 * grid.PitchX * grid.PitchY;
+        for (int i = 1; i < n; i++)
+        {
+            int x = stats.At<int>(i, 0), y = stats.At<int>(i, 1);
+            int cw = stats.At<int>(i, 2), ch = stats.At<int>(i, 3), area = stats.At<int>(i, 4);
+            if (area < minArea) continue;
+
+            double cx = x + cw / 2.0, cy = y + ch / 2.0;
+            if (!(0.10 <= cx / w && cx / w <= 0.66 && 0.10 <= cy / h && cy / h <= 0.96)) continue;
+
+            var (col, row, sc, sr) = Locate(grid, cx, cy, cw, ch);
+            if (col < 0 || row < 0 || col + sc > grid.Cols || row + sr > grid.Rows) continue;
+            if (BlockOccupied(result, col, row, sc, sr)) continue;
+
+            var item = new PlacedItem
+            {
+                Col = col, Row = row, SpanCols = sc, SpanRows = sr,
+                Quality = null, Hue = -1, Bbox = (x, y, cw, ch),
+            };
+            MarkCells(result, col, row, sc, sr, 2);
+            result.Items.Add(item);
+        }
+    }
+
+    private static (int Col, int Row, int SpanCols, int SpanRows) Locate(
+        Grid grid, double cx, double cy, int cw, int ch)
+    {
+        var sc = Math.Max(1, (int)Math.Round((cw + 4) / grid.PitchX));
+        var sr = Math.Max(1, (int)Math.Round((ch + 4) / grid.PitchY));
+        var col = (int)Math.Round((cx - grid.X0) / grid.PitchX - sc / 2.0);
+        var row = (int)Math.Round((cy - grid.Y0) / grid.PitchY - sr / 2.0);
+        return (col, row, sc, sr);
+    }
+
+    private static bool BlockOccupied(BoardResult result, int col, int row, int sc, int sr)
+    {
+        for (int r = row; r < row + sr && r < result.Grid!.Rows; r++)
+            for (int c = col; c < col + sc && c < result.Grid.Cols; c++)
+                if (result.Cells[r, c] != 0) return true;
+        return false;
+    }
+
+    private static void MarkCells(BoardResult result, int col, int row, int sc, int sr, int value)
+    {
+        for (int r = row; r < row + sr; r++)
+            for (int c = col; c < col + sc; c++)
+                result.Cells[r, c] = value;
+    }
+
+    /// <summary>块中心区域的中位色相（环绕统计）与中位 S/V。</summary>
+    private static (double Hue, double Sat, double Val) MedianHsv(
+        float[] H, float[] S, float[] V, int w, int h, int x, int y, int cw, int ch)
+    {
+        var mx = (int)Math.Round(cw * 0.225);
+        var my = (int)Math.Round(ch * 0.225);
+        var x1 = Math.Clamp(x + mx, 0, w);
+        var y1 = Math.Clamp(y + my, 0, h);
+        var x2 = Math.Clamp(Math.Max(x1 + 1, x + cw - mx), 0, w);
+        var y2 = Math.Clamp(Math.Max(y1 + 1, y + ch - my), 0, h);
+
+        var hs = new List<double>();
+        var ss = new List<double>();
+        var vs = new List<double>();
+        for (int yy = y1; yy < y2; yy++)
+        {
+            for (int xx = x1; xx < x2; xx++)
+            {
+                var i = yy * w + xx;
+                if (S[i] > 0.20 && V[i] > 0.15)
+                {
+                    hs.Add(H[i]);
+                    ss.Add(S[i]);
+                    vs.Add(V[i]);
+                }
+            }
+        }
+        if (hs.Count == 0) return (-1, 0, 0);
+
+        double re = 0, im = 0;
+        foreach (var deg in hs)
+        {
+            var rad = deg / 180.0 * Math.PI;
+            re += Math.Cos(rad);
+            im += Math.Sin(rad);
+        }
+        var hue = Math.Atan2(im, re) * 180.0 / Math.PI;
+        if (hue < 0) hue += 360;
+        return (hue, Median(ss), Median(vs));
+    }
+
+    private static double Median(List<double> values)
+    {
+        var sorted = values.OrderBy(v => v).ToArray();
+        var mid = sorted.Length / 2;
+        return sorted.Length % 2 == 1
+            ? sorted[mid]
+            : (sorted[mid - 1] + sorted[mid]) / 2.0;
+    }
+
+    /// <summary>块外框是不是虚线：四条边取 3~5px 内缩处的亮度线，统计「低于均值 80% 的暗段」。</summary>
+    private static bool IsDashedBorder(float[] V, int w, int h, Grid grid, PlacedItem item)
+    {
+        var (x1, y1, _, _) = grid.CellBox(item.Col, item.Row);
+        var (_, _, x2, y2) = grid.CellBox(
+            item.Col + item.SpanCols - 1, item.Row + item.SpanRows - 1);
+        var bw = x2 - x1;
+        var bh = y2 - y1;
+        if (bw <= 0 || bh <= 0) return false;
+
+        var mx = Math.Max(4, (int)(0.10 * bw));
+        var my = Math.Max(4, (int)(0.10 * bh));
+
+        var hits = 0;
+        var bestRatio = 0.0;
+
+        foreach (var offsets in new[] { (3, 4, 5) })
+        {
+            var top = EdgeRuns(V, w, h, x1 + mx, x2 - mx, y1 + offsets.Item1, horizontal: true);
+            var bottom = EdgeRuns(V, w, h, x1 + mx, x2 - mx, y2 - offsets.Item1, horizontal: true);
+            var left = EdgeRuns(V, w, h, y1 + my, y2 - my, x1 + offsets.Item1, horizontal: false);
+            var right = EdgeRuns(V, w, h, y1 + my, y2 - my, x2 - offsets.Item1, horizontal: false);
+            foreach (var (runs, ratio) in new[] { top, bottom, left, right })
+            {
+                if (runs >= 3 && ratio >= 0.18) hits++;
+                if (ratio > bestRatio) bestRatio = ratio;
+            }
+        }
+
+        return hits >= 2 || bestRatio >= 0.40;
+    }
+
+    private static (int Runs, double Ratio) EdgeRuns(
+        float[] V, int w, int h, int from, int to, int fixedCoord, bool horizontal)
+    {
+        var line = new List<double>();
+        if (horizontal)
+        {
+            if (fixedCoord < 0 || fixedCoord >= h) return (0, 0);
+            for (int x = Math.Max(0, from); x < Math.Min(w, to); x++) line.Add(V[fixedCoord * w + x]);
+        }
+        else
+        {
+            if (fixedCoord < 0 || fixedCoord >= w) return (0, 0);
+            for (int y = Math.Max(0, from); y < Math.Min(h, to); y++) line.Add(V[y * w + fixedCoord]);
+        }
+        if (line.Count == 0) return (0, 0);
+
+        var mean = line.Average();
+        if (mean < 0.05) return (0, 0);
+
+        var threshold = 0.8 * mean;
+        var runs = 0;
+        var dark = 0;
+        var previousDark = false;
+        foreach (var v in line)
+        {
+            var isDark = v < threshold;
+            if (isDark && !previousDark) runs++;
+            if (isDark) dark++;
+            previousDark = isDark;
+        }
+        return (runs, (double)dark / line.Count);
+    }
+}

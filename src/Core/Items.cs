@@ -1,0 +1,56 @@
+using System.Collections.Generic;
+
+namespace DukeApp.Core;
+
+/// <summary>tbCollection 的一行。</summary>
+public sealed class Item
+{
+    public int AuctionId { get; init; }
+    public string Name { get; init; } = "";
+    public string? Variant { get; init; }
+    public string Quality { get; init; } = "";
+    public string Category { get; init; } = "";
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public double Value { get; init; }
+    public double DropRate { get; init; }
+    public string ImageFile { get; init; } = "";
+
+    public int Area => Width * Height;
+    public string DisplayName => string.IsNullOrEmpty(Variant) ? Name : $"{Name}·{Variant}";
+}
+
+/// <summary>板面上看到的一件藏品，未知维度为 null。</summary>
+public sealed class Observation
+{
+    public string? Quality { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public string? Category { get; init; }
+    public string Note { get; init; } = "";
+}
+
+/// <summary>板面上的一个块（彩色或灰色）。</summary>
+public sealed class PlacedItem
+{
+    public int Col { get; set; }
+    public int Row { get; set; }
+    public int SpanCols { get; set; }
+    public int SpanRows { get; set; }
+    public string? Quality { get; set; }
+    public double? Hue { get; set; }
+    public bool OutlineKnown { get; set; } = true;
+    public (int X, int Y, int W, int H) Bbox { get; set; }
+    public string? Type { get; set; }
+    public double TypeScore { get; set; } = double.MaxValue;
+
+    public int AreaCells => SpanCols * SpanRows;
+}
+
+public sealed class BoardResult
+{
+    public required Grid Grid { get; init; }
+    public List<PlacedItem> Items { get; } = new();
+    /// <summary>12×10：0 空格 / 1 藏品 / 2 灰块。</summary>
+    public int[,] Cells { get; init; } = new int[10, 12];
+}
