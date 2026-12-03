@@ -24,11 +24,20 @@ public static class ModeDetector
     private const double Y0 = 0.255;
     private const double Y1 = 0.660;
 
-    /// <summary>选中卡片实测 1.8 万像素左右，没选中的 &lt; 30，1000 足够区分。</summary>
-    private const int MinScore = 1000;
+    /// <summary>
+    /// 选中卡片实测 1.8 万像素左右，没选中的 &lt; 30。
+    /// 结算界面右侧阵列也会沾到几千万级以下的黄绿，实测 6000~8500，所以门槛提到 12000。
+    /// </summary>
+    private const int MinScore = 12000;
 
-    /// <summary>卡片本身是浅灰色，占区域面积约三成；过场动画不会有这么大一块浅灰。</summary>
-    private const double MinCardRatio = 0.06;
+    /// <summary>
+    /// 卡片本身是浅灰色，真实场次界面三块区域都在 0.27 左右；
+    /// 结算界面最高只有 0.089、局内板面 0.03~0.05，所以门槛取 0.15。
+    /// </summary>
+    private const double MinCardRatio = 0.15;
+
+    /// <summary>选中的那块要比另外两块高出一个数量级，否则说明是误命中。</summary>
+    private const int DominanceRatio = 5;
 
     /// <summary>返回检测到的场次 id（common / newrich / rich），不是场次选择界面时返回 null。</summary>
     public static string? Detect(Mat bgr)
@@ -48,7 +57,8 @@ public static class ModeDetector
         var y1 = (int)(Y1 * height);
 
         string? best = null;
-        var bestScore = MinScore;
+        var bestScore = 0;
+        var secondScore = 0;
 
         foreach (var (id, x0Ratio, x1Ratio) in Cards)
         {
@@ -74,11 +84,21 @@ public static class ModeDetector
             }
 
             if ((double)light / cells < MinCardRatio) continue;
-            if (yellow <= bestScore) continue;
 
-            bestScore = yellow;
-            best = id;
+            if (yellow > bestScore)
+            {
+                secondScore = bestScore;
+                bestScore = yellow;
+                best = id;
+            }
+            else if (yellow > secondScore)
+            {
+                secondScore = yellow;
+            }
         }
+
+        if (bestScore < MinScore) return null;
+        if (bestScore < secondScore * DominanceRatio) return null;
 
         return best;
     }
