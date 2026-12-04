@@ -73,7 +73,8 @@
     "known_hint": "勾选「已知」后可点期望价值手填真实价格",
     "rate_tooltip": "赢 {0} 局 / 共 {1} 局",
     "rate_tooltip_empty": "还没有记录",
-    "enclosed": "推断 {0} 块未知（{1}）"
+    "enclosed": "推断 {0} 块未知（{1}）",
+    "settle_items": "共 {0} 件 · 认出 {1} 件"
   },
   "settings": {
     "title": "设置",

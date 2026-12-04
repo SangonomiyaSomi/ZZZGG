@@ -393,7 +393,7 @@ public sealed partial class AuctionPage : Page
                 App.CurrentWindow.SuppressAutoJumpUntil = DateTime.Now.AddSeconds(12);
             // 新的一局：手填保护清零
             ResetManualFlags();
-            _ = ShowSettlementDialogAsync(profit, boxValue, winnerCost, items);
+            _ = ShowSettlementDialogAsync(profit, boxValue, winnerCost, items, scan.Board.Items);
         });
     }
 
@@ -408,7 +408,12 @@ public sealed partial class AuctionPage : Page
     }
 
     /// <summary>结算学完弹个小窗，顺便把游戏给的真实盲盒价值和我们的估值摆在一起对比。</summary>
-    private async Task ShowSettlementDialogAsync(long? profit, long? boxValue, long? winnerCost, int items)
+    private async Task ShowSettlementDialogAsync(
+        long? profit,
+        long? boxValue,
+        long? winnerCost,
+        int items,
+        IReadOnlyList<PlacedItem> boardItems)
     {
         var panel = new StackPanel { Spacing = 10, MinWidth = 280 };
 
@@ -569,6 +574,72 @@ public sealed partial class AuctionPage : Page
         panel.Children.Add(profitNumber);
         panel.Children.Add(valueRow);
         panel.Children.Add(statsRow);
+
+        // 这一局箱子里的每一件（认得出来的显示名字，认不出的标灰）
+        var found = boardItems.Count(i => i.ItemId is not null);
+        var listPanel = new StackPanel { Spacing = 2 };
+        foreach (var item in boardItems.OrderBy(i => i.Row).ThenBy(i => i.Col))
+        {
+            double? value = item.ItemId is { } nid
+                ? _pool.FirstOrDefault(p => p.AuctionId == nid)?.Value
+                : null;
+
+            var row = new XamlGrid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = new GridLength(1, GridUnitType.Star),
+            });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var chip = new Border
+            {
+                Width = 10,
+                Height = 10,
+                CornerRadius = new CornerRadius(2),
+                Background = Theme.QualityBrush(item.Quality ?? "?"),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            row.Children.Add(chip);
+
+            var nameText = new TextBlock
+            {
+                Text = $"{item.SpanCols}×{item.SpanRows}  " +
+                       (item.ItemName ?? I18n.T("ui.unknown")),
+                FontSize = 12,
+                Foreground = item.ItemId is null ? Theme.Brush("#8A9098") : Theme.TextPrimary,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            XamlGrid.SetColumn(nameText, 1);
+            row.Children.Add(nameText);
+
+            var valueText = new TextBlock
+            {
+                Text = value is { } nv ? nv.ToString("N0") : "",
+                FontSize = 12,
+                FontFamily = new FontFamily("Consolas"),
+                Foreground = Theme.Brush("#8A9098"),
+            };
+            XamlGrid.SetColumn(valueText, 2);
+            row.Children.Add(valueText);
+
+            listPanel.Children.Add(row);
+        }
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = I18n.T("ui.settle_items", boardItems.Count, found),
+            FontSize = 11,
+            Foreground = Theme.Brush("#8A9098"),
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        panel.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 220,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = listPanel,
+        });
+
         panel.Children.Add(hint);
 
         var dialog = new ContentDialog
@@ -579,13 +650,6 @@ public sealed partial class AuctionPage : Page
             XamlRoot = XamlRoot,
             RequestedTheme = ElementTheme.Dark,
         };
-
-        // 2 秒后自动关掉，然后回主界面，省得每次还要手点「关闭」
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(2000);
-            DispatcherQueue.TryEnqueue(() => dialog.Hide());
-        });
 
         try
         {
