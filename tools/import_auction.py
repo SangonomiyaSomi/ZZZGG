@@ -137,7 +137,10 @@ def write_rows(items, animated):
     """
     rows = []
     for it in items:
-        w, h = (int(x) for x in it["size"].split("×"))
+        # 图鉴站的 size 是「行×列」，跟游戏的「宽×高」相反：
+        # 实测 Z 级「3×2」那组的总价（11,400,000）对不上，交换后才和游戏一致。
+        _rows_, _cols_ = (int(x) for x in it["size"].split("×"))
+        w, h = _cols_, _rows_
         rows.append((
             it["name"],
             f"{it['id']}_{it['name']}.png",

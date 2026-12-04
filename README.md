@@ -49,6 +49,8 @@ ZZZGG/
 
 藏品数据来自 [dukezzz 图鉴站](https://github.com/) 开源仓库的 `auction-catalog.json`，由 `tools/import_auction.py` 导入，图片一并转成 PNG 存到 `assets/images/`。那个仓库体积很大（约 950 MB），没有放进本仓库，需要重跑导入时自己 clone 到项目根目录。
 
+> **注意宽高是反的**：`auction-catalog.json` 里的 `size` 写的是「行×列」（如 `3×2` 指 3 行 2 列），而游戏界面和本项目用的是「宽×高」（`2×3` 指 2 列 3 行）。导入脚本已经做了交换。如果重新导入后轮廓全都不对，先检查这里——之前就是这个问题让结算识别率卡在 22/34。
+
 ## 从源码构建
 
 ```powershell
