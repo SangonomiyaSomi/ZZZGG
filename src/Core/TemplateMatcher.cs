@@ -15,8 +15,11 @@ namespace DukeApp.Core;
 /// </summary>
 public static class TemplateMatcher
 {
-    private const double MinScore = 0.50;
+    private const double MinScore = 0.45;
     private const double MinGap = 0.07;
+
+    /// <summary>候选只剩两个时的分数底线（选项少，第一名基本就是答案）。</summary>
+    private const double TinyPoolScore = 0.25;
 
     private const int PatchSize = 64;
 
@@ -61,6 +64,14 @@ public static class TemplateMatcher
         if (scores.Count == 0) return (null, 0, null);
 
         var best = scores[0];
+
+        // 分数够高就直接信第一名：三局导出数据显示，问号里有不少第一名本来就是对的，
+        // 只是没领先第二名足够多。同图标的候选下面会跳过，所以这里不用再卡 gap。
+        if (best.Score >= MinScore) return (best.Item, best.Score, null);
+
+        // 候选只剩一两个的时候，第一名几乎不可能是错的（可选项本来就少）
+        if (scores.Count <= 2 && best.Score >= TinyPoolScore) return (best.Item, best.Score, null);
+
         var bestHash = LoadIcon(best.Item)?.Hash ?? "";
         foreach (var other in scores.Skip(1))
         {
