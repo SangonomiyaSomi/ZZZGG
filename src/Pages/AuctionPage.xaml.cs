@@ -540,6 +540,7 @@ public sealed partial class AuctionPage : Page
         var typed = scan.Board.Items.Count(i => i.Type is not null);
         StatusText.Text = I18n.T("ui.recognized", scan.Board.Items.Count)
             + (typed > 0 ? $" · {I18n.T("ui.type_recognized", typed)}" : "")
+            + (scan.KnownCount > 0 ? $" · {I18n.T("ui.confirmed", scan.KnownCount)}" : "")
             + (tableValue > 0 ? " · " + I18n.T("ui.weighted_hint") : " · " + I18n.T("ui.uniform_hint"));
 
         RenderItems(scan);
@@ -604,12 +605,19 @@ public sealed partial class AuctionPage : Page
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
+            // 候选收敛到一件时，这格其实已经确定了：显示它的名字，价格用真实价
+            var known = row.Estimate.Only;
+            var candidates = row.Estimate.Candidates.Count;
             var note = new TextBlock
             {
-                Text = item.Quality is null ? I18n.T("ui.quality_unknown")
-                    : item.OutlineKnown ? "" : I18n.T("ui.outline_unknown"),
+                Text = known is not null
+                    ? known.Name
+                    : item.Quality is null ? I18n.T("ui.quality_unknown")
+                    : !item.OutlineKnown ? I18n.T("ui.outline_unknown")
+                    : candidates is > 1 and <= 5 ? I18n.T("ui.candidates", candidates)
+                    : "",
                 FontSize = 10,
-                Foreground = Theme.TextSecondary,
+                Foreground = known is not null ? Theme.AccentBrush : Theme.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
@@ -619,7 +627,7 @@ public sealed partial class AuctionPage : Page
                 Text = row.Estimate.Expected.ToString("N0"),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 11,
-                Foreground = Theme.TextPrimary,
+                Foreground = known is not null ? Theme.AccentBrush : Theme.TextPrimary,
                 TextAlignment = TextAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
             };

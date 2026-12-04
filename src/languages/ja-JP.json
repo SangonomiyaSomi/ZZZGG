@@ -62,7 +62,9 @@
     "winner_cost": "落札額",
     "last_profit": "前回落札者の損益",
     "last_value": "前回のコレクション価値",
-    "last_expected": "前回の推定値"
+    "last_expected": "前回の推定値",
+    "confirmed": "{} 件確定",
+    "candidates": "{} 候補"
   },
   "settings": {
     "title": "設定",

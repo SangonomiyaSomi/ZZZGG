@@ -18,7 +18,16 @@ public sealed class Estimate
     /// <summary>候选爆率是否全为 0（此时按均匀分布估值）。</summary>
     public bool Uniform { get; init; }
 
-    public double Expected => Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum();
+    /// <summary>
+    /// 候选只剩一件时，这格其实已经确定了——直接拿它的真实价格，不用算期望。
+    /// 对应游戏里「筛选结果只有这一个藏品」的情形。
+    /// </summary>
+    public Item? Only => Candidates.Count == 1 ? Candidates[0] : null;
+
+    public double Expected => Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum();
+
+    /// <summary>候选少到可以直接列出名字给玩家看。</summary>
+    public bool NearlyKnown => Candidates.Count is > 1 and <= 3;
 
     public double Low => ValueAt(0.10);
     public double High => ValueAt(0.90);

@@ -62,7 +62,9 @@
     "winner_cost": "獲拍者花費",
     "last_profit": "上局獲拍者盈虧",
     "last_value": "上局藏品價值",
-    "last_expected": "上局估值"
+    "last_expected": "上局估值",
+    "confirmed": "{} 件已確認",
+    "candidates": "{} 選 1"
   },
   "settings": {
     "title": "設定",
