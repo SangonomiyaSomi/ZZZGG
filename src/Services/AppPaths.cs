@@ -20,6 +20,11 @@ public static class AppPaths
     {
         get
         {
+            // 调试时可以显式指定，省得从任意 exe 目录去猜
+            var forced = Environment.GetEnvironmentVariable("DUKE_ROOT");
+            if (!string.IsNullOrWhiteSpace(forced) && Directory.Exists(forced))
+                return forced;
+
             var dir = new DirectoryInfo(ExeDir);
             for (var i = 0; i < 6 && dir is not null; i++, dir = dir.Parent)
             {
