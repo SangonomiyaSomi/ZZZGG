@@ -15,13 +15,17 @@ public static class TileAnalyzer
     public const double HueTolerance = 25.0;
     public const int MinBlockArea = 1500;
 
-    public static BoardResult Analyze(Mat bgr, Grid grid, IReadOnlyDictionary<string, double> qualityHues)
+    public static BoardResult Analyze(
+        Mat bgr,
+        Grid grid,
+        IReadOnlyDictionary<string, double> qualityHues,
+        bool loose = false)
     {
         var result = new BoardResult { Grid = grid };
         var (hue, sat, val) = BoardLocator.HsvChannels(bgr);
         int w = bgr.Cols, h = bgr.Rows;
 
-        DetectColored(grid, qualityHues, result, hue, sat, val, w, h);
+        DetectColored(grid, qualityHues, result, hue, sat, val, w, h, loose);
         DetectGray(grid, result, sat, val, w, h);
         foreach (var item in result.Items)
         {
@@ -44,6 +48,36 @@ public static class TileAnalyzer
         return d > 180 ? 360 - d : d;
     }
 
+    /// <summary>
+    /// 格子底色的色相。只在高饱和像素里取众数——灰白的石头、白色的类型图标
+    /// 会把「中位色相」整体带偏，用底色才能判对品质。
+    /// </summary>
+    private static double DominantHue(
+        float[] hue, float[] sat, int w, int h, int x, int y, int cw, int ch)
+    {
+        var bins = new int[36];
+        var y2 = Math.Min(h, y + ch);
+        var x2 = Math.Min(w, x + cw);
+        for (var yy = Math.Max(0, y); yy < y2; yy++)
+        {
+            for (var xx = Math.Max(0, x); xx < x2; xx++)
+            {
+                var i = yy * w + xx;
+                if (sat[i] <= 0.35f) continue;
+                var hv = hue[i];
+                if (hv <= 0f || hv >= 360f) continue;
+                bins[Math.Min(35, (int)(hv / 10f))]++;
+            }
+        }
+
+        var best = -1;
+        for (var i = 0; i < bins.Length; i++)
+        {
+            if (bins[i] > 0 && (best < 0 || bins[i] > bins[best])) best = i;
+        }
+        return best < 0 ? -1 : best * 10 + 5;
+    }
+
     public static string? MatchQuality(double hue, IReadOnlyDictionary<string, double> hues)
     {
         if (hue < 0 || hues.Count == 0) return null;
@@ -58,11 +92,12 @@ public static class TileAnalyzer
     }
 
     private static void DetectColored(Grid grid, IReadOnlyDictionary<string, double> hues, BoardResult result,
-        float[] hue, float[] sat, float[] val, int w, int h)
+        float[] hue, float[] sat, float[] val, int w, int h, bool loose)
     {
         using var mask = new Mat(h, w, MatType.CV_8UC1);
         for (int i = 0; i < sat.Length; i++)
-            Marshal.WriteByte(mask.Data, i, (byte)(sat[i] > 0.30 && val[i] > 0.18 ? 255 : 0));
+            Marshal.WriteByte(mask.Data, i,
+                (byte)(sat[i] > (loose ? 0.14 : 0.30) && val[i] > 0.18 ? 255 : 0));
         using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
         Cv2.MorphologyEx(mask, mask, MorphTypes.Open, kernel);
 
@@ -79,13 +114,18 @@ public static class TileAnalyzer
             if (area < MinBlockArea) continue;
 
             double cx = x + cw / 2.0, cy = y + ch / 2.0;
-            if (!(0.10 <= cx / w && cx / w <= 0.66 && 0.10 <= cy / h && cy / h <= 0.96)) continue;
+            // 局内板面在画面左侧（中心最多到 0.66）；结算界面的藏品区在右半边，
+            // 这里必须放开，否则右半边的格子全被当干扰丢掉。
+            var xMax = loose ? 0.95 : 0.66;
+            if (!(0.10 <= cx / w && cx / w <= xMax && 0.10 <= cy / h && cy / h <= 0.96)) continue;
 
             var (col, row, sc, sr) = Locate(grid, cx, cy, cw, ch);
             if (col < 0 || row < 0 || col + sc > grid.Cols || row + sr > grid.Rows) continue;
             if (BlockOccupied(result, col, row, sc, sr)) continue;
 
-            var (mh, ms, mv) = MedianHsv(hue, sat, val, w, h, x, y, cw, ch);
+            // 品质看的是格子底色，不是图案本身——灰白色的石头、白剪影都会把中位色相带偏，
+            // 所以只在「高饱和像素」里取色相众数。
+            var mh = DominantHue(hue, sat, w, h, x, y, cw, ch);
             var quality = MatchQuality(mh, hues);
             var item = new PlacedItem
             {

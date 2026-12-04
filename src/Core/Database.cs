@@ -25,7 +25,8 @@ public static class Database
 
         // 单文件发布时 AppContext.BaseDirectory 指向临时解压目录，
         // 必须用真实 exe 所在目录（Environment.ProcessPath）往上找。
-        var exeDir = Path.GetDirectoryName(Environment.ProcessPath);
+        // DUKE_ROOT 存在时直接以它为根（测试工程靠它定位）。
+        var exeDir = DukeApp.Services.AppPaths.Root;
         var start = exeDir is not null && Directory.Exists(exeDir) ? exeDir : AppContext.BaseDirectory;
         SearchStart = start;
 

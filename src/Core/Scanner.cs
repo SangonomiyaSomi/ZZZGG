@@ -90,8 +90,12 @@ public static class Scanner
         // 回合过场会盖一条横跨全屏的金色横幅，把棋盘遮掉一半，这时板面根本不是完整的
         if (HasFullWidthBanner(bgr)) return null;
 
-        var board = TileAnalyzer.Analyze(bgr, grid, qualityHues);
+        var board = TileAnalyzer.Analyze(bgr, grid, qualityHues, kind == BoardKind.Settlement);
         if (board.Items.Count < minItems) return null;
+
+        // 结算界面每件都是彩色完整图，趁这个机会把「具体是哪一件」认出来，
+        // 这是拿到单件级数据的唯一入口（局内只有白剪影，认不出）。
+        if (kind == BoardKind.Settlement) RecognizeItems(bgr, board, pool);
 
         // 画面必须真的是「一整个盲盒」：
         // ① 游戏里最大藏品是 3×4，出现 5 格以上的块，说明把横幅/光效当成藏品了；
@@ -201,6 +205,29 @@ public static class Scanner
             ? (item.OutlineKnown ? "品质?" : "品质/轮廓?")
             : (item.OutlineKnown ? "" : "轮廓?"),
     };
+
+    /// <summary>
+    /// 结算界面逐块做图案匹配。候选池先用「品质 + 轮廓」筛（结算时这两项一定已知），
+    /// 通常只剩 2~5 件，比对的代价很小。
+    /// </summary>
+    public static void RecognizeItems(Mat bgr, BoardResult board, IReadOnlyList<Item> pool)
+    {
+        foreach (var item in board.Items)
+        {
+            if (item.Quality is null || !item.OutlineKnown) continue;
+
+            var candidates = Valuation.ByQualityAndSize(pool.ToList(), ToObservation(item));
+            if (candidates.Count == 0) continue;
+
+            var bbox = item.Bbox;
+            var hit = IconMatcher.Recognize(bgr, new Rect(bbox.X, bbox.Y, bbox.W, bbox.H), candidates);
+            if (hit is null) continue;
+
+            item.ItemId = hit.Value.Item.AuctionId;
+            item.ItemName = hit.Value.Item.Name;
+            item.ItemScore = hit.Value.Score;
+        }
+    }
 
     private static string MakeSignature(BoardResult board)
     {
