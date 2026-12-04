@@ -91,15 +91,44 @@ public static class Scanner
         // 画面必须真的是「一整个盲盒」：
         // ① 游戏里最大藏品是 3×4，出现 5 格以上的块，说明把横幅/光效当成藏品了；
         if (board.Items.Any(i => i.SpanCols > 4 || i.SpanRows > 4)) return null;
-        // ② 一局 19~25 件，超过 40 件一定是误检；
-        if (board.Items.Count > 40) return null;
-        // ③ 已识别块占板面的比例，正常在 45%~55%，过少说明板面被遮挡或压得太暗。
+        // ② 一局 19~25 件；同色块边界淡时会被切碎（实测有一局切成 41 块），
+        //    所以放到 60——再高就是误检了（曾经出现过上千块）。
+        if (board.Items.Count > 60) return null;
+        // ③ 已识别块占板面的比例：满铺的一局能到 0.95 左右，被横幅遮住才会掉到 0.2 以下。
         var covered = board.Items.Sum(i => i.AreaCells) / (double)(grid.Cols * grid.Rows);
-        if (covered < 0.20 || covered > 0.90) return null;
+        if (covered < 0.20 || covered > 0.98) return null;
 
         var estimates = board.Items
             .Select(item => Valuation.EstimateFor(pool.ToList(), ToObservation(item)))
             .ToList();
+
+        // 完整揭示的格子里是彩色原图，和候选图标比形状就能认出是哪一件；
+        // 白色剪影的格子 IconMatcher 内部会直接放弃，不会瞎猜。
+        if (kind == BoardKind.Auction)
+        {
+            for (var i = 0; i < board.Items.Count && i < estimates.Count; i++)
+            {
+                if (estimates[i].Only is not null) continue;
+                var (bx, by, bw, bh) = board.Items[i].Bbox;
+                if (bw < 24 || bh < 24) continue;
+
+                var box = new Rect(bx, by, bw, bh);
+                var hit = IconMatcher.Recognize(bgr, box, estimates[i].Candidates);
+
+                // 窄池认不出来时放宽类型再试一次：彩色图案常常会把类型识别带偏
+                if (hit is null)
+                {
+                    var wide = Valuation.ByQualityAndSize(pool.ToList(), estimates[i].Observation);
+                    if (wide.Count > estimates[i].Candidates.Count)
+                        hit = IconMatcher.Recognize(bgr, box, wide);
+                }
+
+                if (hit is null) continue;
+                estimates[i].Known = hit;
+                board.Items[i].Type = hit.Category;
+            }
+        }
+
         var (expected, conservative, bidCap) = Valuation.Advice(estimates);
 
         return new ScanResult
@@ -133,7 +162,7 @@ public static class Scanner
     }
 
     /// <summary>画面上半部是否有横跨 60% 以上宽度的高饱和条带（回合过场的金色横幅）。</summary>
-    private static bool HasFullWidthBanner(Mat bgr)
+    public static bool HasFullWidthBanner(Mat bgr)
     {
         var y0 = (int)(bgr.Rows * 0.28);
         var y1 = (int)(bgr.Rows * 0.48);

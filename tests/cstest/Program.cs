@@ -27,6 +27,36 @@ Console.WriteLine($"结算 ROI 网格: {(settleGrid is null ? "无" : $"x0={sett
 Console.WriteLine("--- 结算 ROI 诊断 ---");
 Console.WriteLine(BoardLocator.Diagnose(mat, BoardLocator.SettlementRoi));
 
+var banner = Scanner.HasFullWidthBanner(mat);
+Console.WriteLine($"全宽横幅: {banner}");
+var auctionGrid2 = BoardLocator.FindGrid(mat, 12, 10, BoardLocator.AuctionRoi);
+if (auctionGrid2 is not null)
+{
+    var b = TileAnalyzer.Analyze(mat, auctionGrid2, dbPath is null
+        ? new Dictionary<string, double>()
+        : Database.LoadQualityHues(dbPath));
+    Console.WriteLine($"局内直接识别 {b.Items.Count} 块 占格 {b.Items.Sum(i => i.AreaCells)}");
+
+    if (dbPath is not null)
+    {
+        var pool2 = Database.LoadItems(dbPath);
+        var glass = b.Items.FirstOrDefault(i => i.Col == 4 && i.Row == 3);
+        if (glass is not null)
+        {
+            var est = Valuation.EstimateFor(pool2, Scanner.ToObservation(glass));
+            var wide = Valuation.ByQualityAndSize(pool2, Scanner.ToObservation(glass));
+            Console.WriteLine($"c4r3 {glass.SpanCols}x{glass.SpanRows} {glass.Quality} bbox={glass.Bbox}");
+            Console.WriteLine($" 候选 {est.Candidates.Count}: "
+                + string.Join(", ", est.Candidates.Select(c => c.Name)));
+            var glassRect = new Rect(glass.Bbox.X, glass.Bbox.Y, glass.Bbox.W, glass.Bbox.H);
+            var hit = IconMatcher.Recognize(mat, glassRect, est.Candidates);
+            Console.WriteLine($" 匹配: {hit?.Name ?? "无"}");
+            Console.WriteLine("宽池 " + wide.Count + " 件");
+            Console.WriteLine(IconMatcher.Explain(mat, glassRect, wide));
+        }
+    }
+}
+
 var scan2 = dbPath is null ? null : Scanner.ReadBoard(mat, Database.LoadItems(dbPath), Database.LoadQualityHues(dbPath), 8);
 if (scan2 is null)
 {
@@ -35,6 +65,8 @@ if (scan2 is null)
 else
 {
     var (counts, cells, items) = Scanner.Summarize(scan2.Board);
+    foreach (var e in scan2.Estimates.Where(x => x.Only is not null))
+        Console.WriteLine($"  已确认: {e.Only!.Name} {e.Only!.Value:N0}");
     Console.WriteLine($"Scanner.ReadBoard: Kind={scan2.Kind} 件数={items} 占格={cells}");
     Console.WriteLine("  品质分布: " + string.Join("  ", counts.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value}")));
 }

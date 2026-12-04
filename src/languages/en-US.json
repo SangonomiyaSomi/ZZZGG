@@ -64,7 +64,7 @@
     "last_value": "Last box value",
     "last_expected": "Last estimate",
     "confirmed": "{} confirmed",
-    "candidates": "{} candidates"
+    "candidates": "{0} candidates"
   },
   "settings": {
     "title": "Settings",

@@ -22,7 +22,10 @@ public sealed class Estimate
     /// 候选只剩一件时，这格其实已经确定了——直接拿它的真实价格，不用算期望。
     /// 对应游戏里「筛选结果只有这一个藏品」的情形。
     /// </summary>
-    public Item? Only => Candidates.Count == 1 ? Candidates[0] : null;
+    /// <summary>图案匹配认出来的那一件（局内完整揭示时）。</summary>
+    public Item? Known { get; set; }
+
+    public Item? Only => Known ?? (Candidates.Count == 1 ? Candidates[0] : null);
 
     public double Expected => Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum();
 
@@ -79,6 +82,14 @@ public static class Valuation
         }
         return result;
     }
+
+    /// <summary>
+    /// 只按品质和尺寸筛，不看类型。
+    /// 局内彩色完整图案的格子，类型识别经常把图案误当成某个类型图标，
+    /// 这时候拿被污染的类型去筛候选会把正确答案排除掉。
+    /// </summary>
+    public static List<Item> ByQualityAndSize(List<Item> pool, Observation obs)
+        => Filter(pool, obs, strictSize: true, strictType: false);
 
     public static Estimate EstimateFor(List<Item> pool, Observation obs)
     {

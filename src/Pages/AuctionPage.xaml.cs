@@ -550,13 +550,16 @@ public sealed partial class AuctionPage : Page
     private void RenderItems(ScanResult scan)
     {
         ItemList.Items.Clear();
+        // 用 Scanner 算好的 Estimate，不能重算：图标匹配认出来的 Known 在里面
         var ordered = scan.Board.Items
-            .OrderBy(i => i.Row).ThenBy(i => i.Col)
-            .Select(i => new
+            .Select((item, index) => new
             {
-                Item = i,
-                Estimate = Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(i)),
+                Item = item,
+                Estimate = index < scan.Estimates.Count
+                    ? scan.Estimates[index]
+                    : Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(item)),
             })
+            .OrderBy(x => x.Item.Row).ThenBy(x => x.Item.Col)
             .ToList();
 
         foreach (var row in ordered)
