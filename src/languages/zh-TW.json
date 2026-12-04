@@ -72,7 +72,8 @@
     "known_short": "已知",
     "known_hint": "勾選「已知」後可點期望價值手填真實價格",
     "rate_tooltip": "贏 {0} 局 / 共 {1} 局",
-    "rate_tooltip_empty": "還沒有記錄"
+    "rate_tooltip_empty": "還沒有記錄",
+    "enclosed": "推斷 {0} 塊未知（{1}）"
   },
   "settings": {
     "title": "設定",
