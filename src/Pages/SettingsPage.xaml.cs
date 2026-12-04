@@ -42,6 +42,8 @@ public sealed partial class SettingsPage : Page
         BgRgbLabel.Text = "R / G / B";
         ResetLabel.Text = I18n.T("settings.reset_prob");
         ResetButton.Content = I18n.T("settings.reset_prob");
+        ResetRateLabel.Text = I18n.T("settings.reset_rate");
+        ResetRateButton.Content = I18n.T("settings.reset_rate");
         NoteLabel.Text = I18n.T("settings.note");
         AuthorLabel.Text = I18n.T("settings.author");
         DisclaimerLabel.Text = I18n.T("settings.disclaimer");
@@ -215,6 +217,23 @@ public sealed partial class SettingsPage : Page
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         ProbabilityStore.Reset();
         StatusInfo(I18n.T("settings.reset_done"));
+    }
+
+    private async void OnResetRateClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = I18n.T("settings.reset_rate"),
+            Content = I18n.T("settings.reset_rate_confirm"),
+            PrimaryButtonText = "OK",
+            CloseButtonText = I18n.T("ui.cancel"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        StatsData.Current.ResetRates();
+        StatusInfo(I18n.T("settings.reset_rate_done"));
     }
 
     private async void StatusInfo(string message)

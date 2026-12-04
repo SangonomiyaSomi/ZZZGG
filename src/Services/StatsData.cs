@@ -90,4 +90,13 @@ public sealed class StatsData
     {
         return total > 0 ? (double)wins / total : null;
     }
+
+    /// <summary>清零三档盈亏计数（不动上一局的记录和场次）。</summary>
+    public void ResetRates()
+    {
+        ExpectedTotal = ExpectedWins = 0;
+        ConservativeTotal = ConservativeWins = 0;
+        CapTotal = CapWins = 0;
+        Save();
+    }
 }

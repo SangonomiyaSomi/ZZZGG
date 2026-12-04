@@ -70,7 +70,9 @@
     "rate_conservative": "下限",
     "rate_cap": "上限",
     "known_short": "既知",
-    "known_hint": "「既知」にチェックすると期待価格を実価格に直せます"
+    "known_hint": "「既知」にチェックすると期待価格を実価格に直せます",
+    "rate_tooltip": "{1} 局中 {0} 局的中",
+    "rate_tooltip_empty": "記録なし"
   },
   "settings": {
     "title": "設定",
@@ -87,7 +89,10 @@
     "about": "プログラム情報",
     "version": "バージョン",
     "window": "ウィンドウ",
-    "always_on_top": "常に手前に表示"
+    "always_on_top": "常に手前に表示",
+    "reset_rate": "的中率カウントをリセット",
+    "reset_rate_confirm": "三つの推定値の的中率カウントを消去します（前回の記録は残ります）。よろしいですか？",
+    "reset_rate_done": "的中率カウントを消去しました"
   },
   "text": {
     "note_text": "真面目に稼ぐのは退屈だろう？俺と一緒に、ZZZの「賭博神」になろう。",

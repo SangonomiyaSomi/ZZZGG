@@ -70,7 +70,9 @@
     "rate_conservative": "保底",
     "rate_cap": "上限",
     "known_short": "已知",
-    "known_hint": "勾选「已知」后可点期望价值手填真实价格"
+    "known_hint": "勾选「已知」后可点期望价值手填真实价格",
+    "rate_tooltip": "赢 {0} 局 / 共 {1} 局",
+    "rate_tooltip_empty": "还没有记录"
   },
   "settings": {
     "title": "设置",
@@ -87,7 +89,10 @@
     "about": "程序信息",
     "version": "版本",
     "window": "窗口",
-    "always_on_top": "窗口置顶"
+    "always_on_top": "窗口置顶",
+    "reset_rate": "重置盈亏比例计数",
+    "reset_rate_confirm": "三档估值的胜率统计会清零，已记录的上一局数据不受影响。确认重置吗？",
+    "reset_rate_done": "盈亏比例计数已清零"
   },
   "text": {
     "note_text": "老实赚钱，很枯燥吧~和我一起，成为ZZZ\"赌神\"吧",

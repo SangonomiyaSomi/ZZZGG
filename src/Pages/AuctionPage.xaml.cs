@@ -489,6 +489,10 @@ public sealed partial class AuctionPage : Page
                 FontFamily = new FontFamily("Consolas"),
                 Foreground = Theme.Brush("#5FD38D"),
             });
+            var last = block.Children[block.Children.Count - 1];
+            ToolTipService.SetToolTip(
+                last,
+                total > 0 ? I18n.T("ui.rate_tooltip", wins, total) : I18n.T("ui.rate_tooltip_empty"));
             rateRow.Children.Add(block);
             XamlGrid.SetColumn(block, column);
         }
