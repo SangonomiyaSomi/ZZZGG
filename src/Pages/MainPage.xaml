@@ -84,8 +84,14 @@
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="3">
                     <TextBlock x:Name="BestLabel" Style="{StaticResource CardLabel}"/>
-                    <StackPanel x:Name="BestValue" Orientation="Horizontal" Spacing="10"
-                                VerticalAlignment="Center" Margin="0,4,0,0"/>
+                    <Grid x:Name="BestValue" ColumnSpacing="14" HorizontalAlignment="Center"
+                          Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                    </Grid>
                 </StackPanel>
             </Grid>
         </Border>
