@@ -68,7 +68,9 @@
     "rate_title": "推定値ごとの的中率",
     "rate_expected": "期待",
     "rate_conservative": "下限",
-    "rate_cap": "上限"
+    "rate_cap": "上限",
+    "known_short": "既知",
+    "known_hint": "「既知」にチェックすると期待価格を実価格に直せます"
   },
   "settings": {
     "title": "設定",

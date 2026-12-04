@@ -40,6 +40,11 @@ public sealed partial class AuctionPage : Page
     private readonly List<StatRow> _typeRows = new();
     private CancellationTokenSource? _cts;
     private string _signature = "";
+    private ScanResult? _lastScan;
+
+    // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
+    private readonly HashSet<string> _knownCells = new();
+    private readonly Dictionary<string, long> _cellValues = new();
     private string _settleSignature = "";
     private bool _settleLearned;
     private DateTime? _settleSeenAt;
@@ -116,6 +121,7 @@ public sealed partial class AuctionPage : Page
         ColQuality.Text = I18n.T("ui.quality");
         ColNote.Text = I18n.T("ui.note");
         ColExpected.Text = I18n.T("ui.expected_value");
+        ColKnown.Text = I18n.T("ui.known_short");
         BackButton.Content = "\u21A9";
         SettingsButton.Content = "!";
         UpdateRoundText();
@@ -570,9 +576,8 @@ public sealed partial class AuctionPage : Page
         }
 
         var tableValue = _rarityRows.Sum(r => r.Value);
-        var final = tableValue > 0 ? Math.Max(expected, tableValue) : expected;
-
-        ExpectedValue.Text = final.ToString("N0");
+        _lastScan = scan;
+        UpdateExpected(scan, expected, tableValue);
         LowValue.Text = conservative.ToString("N0");
         CapValue.Text = cap.ToString("N0");
         RefValue.Text = valuation is { } range
@@ -586,6 +591,24 @@ public sealed partial class AuctionPage : Page
 
         RenderItems(scan);
         RebuildTableViews();
+    }
+
+    /// <summary>整箱期望：勾了「已知」并填了价格的格子用真实价，其余用识别出来的期望。</summary>
+    private void UpdateExpected(ScanResult scan, double fallback, double tableValue)
+    {
+        double sum = 0;
+        for (var i = 0; i < scan.Board.Items.Count && i < scan.Estimates.Count; i++)
+        {
+            var item = scan.Board.Items[i];
+            var key = $"c{item.Col}r{item.Row}";
+            sum += _knownCells.Contains(key) && _cellValues.TryGetValue(key, out var manual)
+                ? manual
+                : scan.Estimates[i].Expected;
+        }
+
+        var baseValue = sum > 0 ? sum : fallback;
+        var final = tableValue > 0 ? Math.Max(baseValue, tableValue) : baseValue;
+        ExpectedValue.Text = final.ToString("N0");
     }
 
     private void RenderItems(ScanResult scan)
@@ -611,7 +634,8 @@ public sealed partial class AuctionPage : Page
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(74) });
 
             var pos = new TextBlock
             {
@@ -666,28 +690,127 @@ public sealed partial class AuctionPage : Page
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
 
+            // 勾上「已知」之后这格的期望价值可以自己填
+            var cellKey = $"c{item.Col}r{item.Row}";
+            var marked = _knownCells.Contains(cellKey);
+            var check = new CheckBox
+            {
+                IsChecked = marked,
+                MinWidth = 0,
+                Width = 18,
+                Height = 18,
+                Padding = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            check.Checked += (_, _) =>
+            {
+                _knownCells.Add(cellKey);
+                RefreshKnown(scan);
+            };
+            check.Unchecked += (_, _) =>
+            {
+                _knownCells.Remove(cellKey);
+                RefreshKnown(scan);
+            };
+
+            var shown = marked && _cellValues.TryGetValue(cellKey, out var manual)
+                ? manual
+                : (long)row.Estimate.Expected;
             var value = new TextBlock
             {
-                Text = row.Estimate.Expected.ToString("N0"),
+                Text = shown.ToString("N0"),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 11,
-                Foreground = known is not null ? Theme.AccentBrush : Theme.TextPrimary,
+                Foreground = marked || known is not null ? Theme.AccentBrush : Theme.TextPrimary,
                 TextAlignment = TextAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            if (marked)
+                value.Tapped += async (_, _) => await EditExpected(cellKey, value, grid, shown);
 
             XamlGrid.SetColumn(pos, 0);
             XamlGrid.SetColumn(size, 1);
             XamlGrid.SetColumn(badge, 2);
             XamlGrid.SetColumn(note, 3);
-            XamlGrid.SetColumn(value, 4);
+            XamlGrid.SetColumn(check, 4);
+            XamlGrid.SetColumn(value, 5);
             grid.Children.Add(pos);
             grid.Children.Add(size);
             grid.Children.Add(badge);
             grid.Children.Add(note);
+            grid.Children.Add(check);
             grid.Children.Add(value);
             ItemList.Items.Add(grid);
         }
+    }
+
+    private void RefreshKnown(ScanResult scan)
+    {
+        RenderItems(scan);
+        var estimates = scan.Estimates;
+        var tableValue = _rarityRows.Sum(r => r.Value);
+        UpdateExpected(scan, estimates.Sum(e => e.Expected), tableValue);
+    }
+
+    /// <summary>点一下期望价值就地改数字（只有勾了「已知」的格子能点）。</summary>
+    private async Task EditExpected(string key, TextBlock host, XamlGrid grid, long current)
+    {
+        var column = XamlGrid.GetColumn(host);
+        var index = grid.Children.IndexOf(host);
+        var tcs = new TaskCompletionSource<bool>();
+
+        var box = new TextBox
+        {
+            Text = current.ToString(),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11,
+            TextAlignment = TextAlignment.Right,
+            Padding = new Thickness(0, 0, 0, 0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.AccentBrush,
+            Background = Theme.Brush("#22262D"),
+            Foreground = Theme.TextPrimary,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        box.Loaded += (_, _) =>
+        {
+            box.Focus(FocusState.Programmatic);
+            box.SelectAll();
+        };
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                e.Handled = true;
+                tcs.TrySetResult(true);
+            }
+            else if (e.Key == Windows.System.VirtualKey.Escape)
+            {
+                e.Handled = true;
+                tcs.TrySetResult(false);
+            }
+        };
+        box.LostFocus += (_, _) => tcs.TrySetResult(true);
+
+        if (index >= 0)
+        {
+            grid.Children.RemoveAt(index);
+            grid.Children.Insert(index, box);
+        }
+        XamlGrid.SetColumn(box, column);
+
+        var commit = await tcs.Task;
+        grid.Children.Remove(box);
+        if (index >= 0) grid.Children.Insert(index, host);
+        XamlGrid.SetColumn(host, column);
+
+        if (!commit) return;
+        if (!long.TryParse(box.Text.Trim(), out var number) || number < 0) return;
+
+        _cellValues[key] = number;
+        if (_lastScan is { } scan) RefreshKnown(scan);
     }
 
     private void RebuildTableViews()
