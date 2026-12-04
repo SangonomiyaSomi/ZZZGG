@@ -62,7 +62,10 @@
     "confirm_leave_ok": "Leave",
     "cancel": "Cancel",
     "profit": "Profit",
-    "winner_cost": "Winner paid"
+    "winner_cost": "Winner paid",
+    "last_profit": "Last profit",
+    "last_value": "Last box value",
+    "last_expected": "Last estimate"
   },
   "settings": {
     "title": "Settings",

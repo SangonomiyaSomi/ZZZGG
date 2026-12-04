@@ -13,6 +13,12 @@ public sealed class StatsData
     public long NetProfit { get; set; }
     public long BestRound { get; set; }
 
+    // 最近一局的三个数字，主界面顶部直接显示，不用翻历史
+    public long LastProfit { get; set; }
+    public long? LastBoxValue { get; set; }
+    public long LastExpected { get; set; }
+    public string LastMode { get; set; } = "";
+
     public double WinRate => Played <= 0 ? 0 : (double)Won / Played * 100.0;
 
     private static StatsData? _current;
@@ -55,6 +61,16 @@ public sealed class StatsData
         if (won) Won += 1;
         NetProfit += profit;
         if (profit > BestRound) BestRound = profit;
+        Save();
+    }
+
+    /// <summary>记下最近一局的盈亏、藏品价值、我方估值和场次。</summary>
+    public void RecordLast(long profit, long? boxValue, long expected, string mode)
+    {
+        LastProfit = profit;
+        LastBoxValue = boxValue;
+        LastExpected = expected;
+        LastMode = mode;
         Save();
     }
 }

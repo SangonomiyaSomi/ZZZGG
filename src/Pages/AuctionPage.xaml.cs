@@ -321,6 +321,12 @@ public sealed partial class AuctionPage : Page
         // 得拍率因此偏乐观；等以后能认出头像/名字再改精确。
         stats.RecordRound(profit is > 0, profit ?? 0);
 
+        // 主界面顶部显示「上一局」的三个数，这里先存下来
+        var expected = (long)Valuation.Advice(scan.Board.Items
+            .Select(i => Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(i)))
+            .ToList()).Expected;
+        stats.RecordLast(profit ?? 0, boxValue, expected, stats.Mode);
+
         DispatcherQueue.TryEnqueue(() =>
         {
             StatusText.Text = I18n.T("ui.settle_learned", items);
@@ -412,7 +418,7 @@ public sealed partial class AuctionPage : Page
         valueRow.Children.Add(costBlock);
         XamlGrid.SetColumn(costBlock, 1);
 
-        // 弹窗下半部分：这一局的价值/花费 + 三项累计战绩（替代原来的估值）
+        // 弹窗下半部分：这一局的价值/花费 + 上一局的三项（替代原来的估值）
         var stats = StatsData.Current;
         var statsRow = new XamlGrid { ColumnSpacing = 12, Margin = new Thickness(0, 4, 0, 0) };
         for (var i = 0; i < 3; i++)
@@ -437,17 +443,21 @@ public sealed partial class AuctionPage : Page
             return block;
         }
 
-        var winRateBlock = MakeStat(I18n.T("ui.win_rate"), $"{stats.WinRate:0.0}%", Theme.TextPrimary);
-        var netBlock = MakeStat(I18n.T("ui.net_income"), stats.NetProfit.ToString("N0"),
-            stats.NetProfit >= 0 ? Theme.Brush("#5FD38D") : Theme.Brush("#E5484D"));
-        var bestBlock = MakeStat(I18n.T("ui.best_round"), stats.BestRound.ToString("N0"), Theme.TextPrimary);
+        var lastProfitBlock = MakeStat(I18n.T("ui.last_profit"),
+            (profit is { } lp ? (lp >= 0 ? "+" : "") + lp.ToString("N0") : "—"),
+            (profit ?? 0) >= 0 ? Theme.Brush("#5FD38D") : Theme.Brush("#E5484D"));
+        var lastValueBlock = MakeStat(
+            I18n.T("ui.last_value") + " · " + I18n.T("ui." + MainPage.ModeKey(stats.Mode)),
+            boxValue is { } lbv ? lbv.ToString("N0") : "—", Theme.TextPrimary);
+        var lastExpectedBlock = MakeStat(I18n.T("ui.last_expected"),
+            stats.LastExpected > 0 ? stats.LastExpected.ToString("N0") : "—", Theme.TextPrimary);
 
         var winRateHost = new StackPanel();
-        winRateHost.Children.Add(winRateBlock);
+        winRateHost.Children.Add(lastProfitBlock);
         var netHost = new StackPanel();
-        netHost.Children.Add(netBlock);
+        netHost.Children.Add(lastValueBlock);
         var bestHost = new StackPanel();
-        bestHost.Children.Add(bestBlock);
+        bestHost.Children.Add(lastExpectedBlock);
         statsRow.Children.Add(winRateHost);
         XamlGrid.SetColumn(winRateHost, 0);
         statsRow.Children.Add(netHost);

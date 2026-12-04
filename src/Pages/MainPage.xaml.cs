@@ -118,14 +118,26 @@ public sealed partial class MainPage : Page
         TitleText.Text = I18n.T("ui.app_title");
         SettingsButton.Content = "!";
 
-        WinRateLabel.Text = I18n.T("ui.win_rate");
-        NetLabel.Text = I18n.T("ui.net_income");
-        BestLabel.Text = I18n.T("ui.best_round");
-
         var stats = StatsData.Current;
-        WinRateValue.Text = $"{stats.WinRate:0.0}%";
-        NetValue.Text = stats.NetProfit.ToString("N0");
-        BestValue.Text = stats.BestRound.ToString("N0");
+        var hasLast = stats.LastExpected > 0 || stats.LastBoxValue is not null;
+        var modeKey = stats.LastMode.Length > 0 ? stats.LastMode : stats.Mode;
+
+        // 顶部三格改成「上一局」的信息：盈亏 / 藏品价值（什么场） / 我方估值
+        WinRateLabel.Text = I18n.T("ui.last_profit");
+        WinRateValue.Text = hasLast
+            ? (stats.LastProfit >= 0 ? "+" : "") + stats.LastProfit.ToString("N0")
+            : "—";
+        WinRateValue.Foreground = !hasLast
+            ? Theme.TextSecondary
+            : stats.LastProfit >= 0 ? Theme.AccentBrush : Theme.Brush("#E5484D");
+
+        NetLabel.Text = I18n.T("ui.last_value") + " · " + I18n.T("ui." + ModeKey(modeKey));
+        NetValue.Text = stats.LastBoxValue is { } bv ? bv.ToString("N0") : "—";
+        NetValue.Foreground = Theme.TextPrimary;
+
+        BestLabel.Text = I18n.T("ui.last_expected");
+        BestValue.Text = stats.LastExpected > 0 ? stats.LastExpected.ToString("N0") : "—";
+        BestValue.Foreground = Theme.TextPrimary;
         ModeHint.Text = I18n.T("ui.mode_now", I18n.T("ui." + ModeKey(stats.Mode)));
         NetValue.Foreground = stats.NetProfit >= 0 ? Theme.AccentBrush : Theme.Brush("#E5484D");
         WinRateValue.Foreground = Theme.TextPrimary;
