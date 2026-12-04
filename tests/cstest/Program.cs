@@ -13,6 +13,11 @@ if (mat.Empty())
 }
 Console.WriteLine($"截图 {mat.Cols}x{mat.Rows}");
 
+var settleNums = ValuationReader.ReadSettlementNumbers(mat);
+Console.WriteLine($"结算数字: 盲盒价值={settleNums.BoxValue} 获拍者花费={settleNums.WinnerCost}");
+var boxes = ValuationReader.ReadSettlementNumbers(mat);
+Console.WriteLine($"（同一份坐标二次读取）价值={boxes.BoxValue} 花费={boxes.WinnerCost}");
+
 var auctionGrid = BoardLocator.FindGrid(mat, 12, 10, BoardLocator.AuctionRoi);
 Console.WriteLine($"局内 ROI 网格: {(auctionGrid is null ? "无" : $"x0={auctionGrid.X0:F1} y0={auctionGrid.Y0:F1} px={auctionGrid.PitchX:F2} py={auctionGrid.PitchY:F2}")}");
 
@@ -45,5 +50,4 @@ if (dbPath is not null && settleGrid is not null)
     }
 }
 return 0;
-
 

@@ -199,8 +199,9 @@ public sealed partial class AuctionPage : Page
                                 && (DateTime.UtcNow - _settleOcrAt).TotalSeconds >= 0.5)
                             {
                                 _settleOcrAt = DateTime.UtcNow;
-                                boxValue = ValuationReader.ReadSettlementValue(frame!);
-                                winnerCost = ValuationReader.ReadWinnerCost(frame!);
+                                var nums = ValuationReader.ReadSettlementNumbers(frame!);
+                                boxValue = nums.BoxValue;
+                                winnerCost = nums.WinnerCost;
 
                                 // 记住最后读到的一次，后面那帧没读出来也别丢
                                 if (boxValue is not null) _lastBoxValue = boxValue;
