@@ -65,7 +65,7 @@
     "last_expected": "上局估值",
     "confirmed": "{} 件已确认",
     "candidates": "{0} 选 1",
-    "rate_title": "上局盈亏比例",
+    "rate_title": "估值盈亏比例",
     "rate_expected": "期望",
     "rate_conservative": "保底",
     "rate_cap": "上限"

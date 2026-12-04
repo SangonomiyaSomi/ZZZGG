@@ -17,6 +17,14 @@ public sealed class StatsData
     public long LastBidCap { get; set; }
     public string LastMode { get; set; } = "";
 
+    // 累计：按三种估值出价时，赚的次数 / 总次数（只做展示，不参与概率学习）
+    public int ExpectedTotal { get; set; }
+    public int ExpectedWins { get; set; }
+    public int ConservativeTotal { get; set; }
+    public int ConservativeWins { get; set; }
+    public int CapTotal { get; set; }
+    public int CapWins { get; set; }
+
     private static StatsData? _current;
 
     public static StatsData Current => _current ??= Load();
@@ -60,16 +68,26 @@ public sealed class StatsData
         LastConservative = conservative;
         LastBidCap = bidCap;
         LastMode = mode;
+
+        // 实际价值高于该估值就算这一档赚了
+        if (boxValue is { } value)
+        {
+            ExpectedTotal++;
+            if (value > expected) ExpectedWins++;
+            ConservativeTotal++;
+            if (value > conservative) ConservativeWins++;
+            CapTotal++;
+            if (value > bidCap) CapWins++;
+        }
+
         Save();
     }
 
     /// <summary>
-    /// 实际价值是我方估值的多少倍：>1 说明估低了（划算），<1 说明估高了。
-    /// 用比值是为了让大众场和富豪场能横向比较。
+    /// 这一档估值的胜率：按它出价能赚的次数占总次数的比例。
     /// </summary>
-    public static double? Ratio(long? boxValue, long estimate)
+    public static double? WinRate(int wins, int total)
     {
-        if (boxValue is not { } value || estimate <= 0) return null;
-        return (double)value / estimate;
+        return total > 0 ? (double)wins / total : null;
     }
 }
