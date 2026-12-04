@@ -34,7 +34,8 @@ public static class MonteCarlo
         int cells,
         int cellTolerance = 3,
         int samples = 4000,
-        int? seed = null)
+        int? seed = null,
+        IReadOnlyDictionary<string, double>? valueScale = null)
     {
         var total = counts.Values.Sum();
         if (total <= 0 || cells <= 0 || samples <= 0) return null;
@@ -67,7 +68,11 @@ public static class MonteCarlo
                 {
                     var pick = rng.Next(areas.Length);
                     cellSum += areas[pick];
-                    valueSum += values[pick];
+                    // 有学到的有效单价时，按品质把池子里的价值拉伸/压缩
+                    var scale = valueScale is not null && valueScale.TryGetValue(quality, out var factor)
+                        ? factor
+                        : 1.0;
+                    valueSum += values[pick] * scale;
                 }
             }
 

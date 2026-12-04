@@ -43,6 +43,7 @@ public sealed partial class AuctionPage : Page
     private ScanResult? _lastScan;
     private TableEstimator.Result? _lastTable;
     private MonteCarlo.Result? _lastMonteCarlo;
+    private Dictionary<string, double> _valueScale = new();
 
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
     private readonly HashSet<string> _knownCells = new();
@@ -95,6 +96,16 @@ public sealed partial class AuctionPage : Page
                     row.ItemsManual = true;
                 }
             }
+        }
+
+        // 用已积累的实战数据反解各品质有效单价（局数少时会自动缩回全库均值）
+        try
+        {
+            _valueScale = ValueModel.Scales(_pool.ToList());
+        }
+        catch
+        {
+            _valueScale = new Dictionary<string, double>();
         }
 
         StartPolling();
@@ -358,6 +369,19 @@ public sealed partial class AuctionPage : Page
         var expected = (long)advice.Expected;
         stats.RecordLast(
             profit ?? 0, boxValue, expected, (long)advice.Conservative, (long)advice.BidCap, stats.Mode);
+
+        // 留一条「品质分布 → 实际价值」的观测，攒够局数后 ValueModel 会反解各品质有效单价
+        if (boxValue is { } observedValue)
+            stats.RecordObservation(stats.Mode, counts, observedValue);
+
+        try
+        {
+            _valueScale = ValueModel.Scales(_pool.ToList());
+        }
+        catch
+        {
+            // 解不出来就算了，保持上一次的缩放
+        }
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -683,7 +707,8 @@ public sealed partial class AuctionPage : Page
             var targetCells = (int)Math.Round(_rarityRows.Sum(r => (double)r.Cells));
             if (targetCells <= 0) targetCells = scan.Board.Items.Sum(i => i.AreaCells);
 
-            var simulation = MonteCarlo.Simulate(_pool.ToList(), counts, targetCells);
+            var simulation = MonteCarlo.Simulate(
+                _pool.ToList(), counts, targetCells, valueScale: _valueScale);
             _lastMonteCarlo = simulation;
             if (simulation is not null)
             {

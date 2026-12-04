@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Text.Json;
+using DukeApp.Core;
 
 namespace DukeApp.Services;
 
@@ -24,6 +26,15 @@ public sealed class StatsData
     public int ConservativeWins { get; set; }
     public int CapTotal { get; set; }
     public int CapWins { get; set; }
+
+    /// <summary>
+    /// 每局结算时记一条：各品质件数 + 实际价值。
+    /// 用来反解各品质的有效单价（ValueModel），这是真正会随游玩变准的部分。
+    /// </summary>
+    public List<RoundObservation> Rounds { get; set; } = new();
+
+    /// <summary>只保留最近这么多局，避免文件无限长。</summary>
+    private const int MaxRounds = 500;
 
     private static StatsData? _current;
 
@@ -97,6 +108,23 @@ public sealed class StatsData
         ExpectedTotal = ExpectedWins = 0;
         ConservativeTotal = ConservativeWins = 0;
         CapTotal = CapWins = 0;
+        Save();
+    }
+
+    /// <summary>记一局观测（各品质件数 + 实际总价值），供 ValueModel 反解单价。</summary>
+    public void RecordObservation(string mode, Dictionary<string, int> counts, double totalValue)
+    {
+        if (counts.Count == 0 || totalValue <= 0) return;
+
+        Rounds.Add(new RoundObservation
+        {
+            Mode = mode,
+            Counts = counts,
+            TotalValue = totalValue,
+            At = DateTime.Now,
+        });
+
+        if (Rounds.Count > MaxRounds) Rounds.RemoveRange(0, Rounds.Count - MaxRounds);
         Save();
     }
 }
