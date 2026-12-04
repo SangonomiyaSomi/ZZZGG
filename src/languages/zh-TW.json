@@ -62,7 +62,10 @@
     "confirm_leave_ok": "確定離開",
     "cancel": "取消",
     "profit": "盈虧",
-    "winner_cost": "獲拍者花費"
+    "winner_cost": "獲拍者花費",
+    "last_profit": "上局盈虧",
+    "last_value": "上局藏品價值",
+    "last_expected": "上局估值"
   },
   "settings": {
     "title": "設定",
