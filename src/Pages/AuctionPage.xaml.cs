@@ -42,6 +42,7 @@ public sealed partial class AuctionPage : Page
     private string _signature = "";
     private ScanResult? _lastScan;
     private TableEstimator.Result? _lastTable;
+    private MonteCarlo.Result? _lastMonteCarlo;
 
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
     private readonly HashSet<string> _knownCells = new();
@@ -76,18 +77,23 @@ public sealed partial class AuctionPage : Page
         _loaded = true;
         RefreshLabels();
 
-        // 调试用：DUKE_TABLE_HINT="C:74,B:32,S:7" 预先填上表格占格
+        // 调试用：DUKE_TABLE_HINT="C:74:27,B:32:11" = 品质:占格:件数
         var preset = Environment.GetEnvironmentVariable("DUKE_TABLE_HINT");
         if (!string.IsNullOrEmpty(preset))
         {
             foreach (var part in preset.Split(','))
             {
                 var bits = part.Split(':');
-                if (bits.Length != 2) continue;
+                if (bits.Length < 2) continue;
                 var row = _rarityRows.FirstOrDefault(r => r.Key == bits[0].Trim());
                 if (row is null || !int.TryParse(bits[1].Trim(), out var cells)) continue;
                 row.Cells = cells;
                 row.CellsManual = true;
+                if (bits.Length > 2 && int.TryParse(bits[2].Trim(), out var items))
+                {
+                    row.Items = items;
+                    row.ItemsManual = true;
+                }
             }
         }
 
@@ -665,6 +671,30 @@ public sealed partial class AuctionPage : Page
             final = estimate.Expected + delta;
             conservative = estimate.Conservative + delta;
             cap = final * 0.8;
+        }
+
+        // 表格里手动填了「各品质件数」，就用蒙特卡洛算出真实的分位数，
+        // 替掉上面按 0.55 / 0.8 系数拍出来的保守值和上限
+        var counts = _rarityRows
+            .Where(r => r.ItemsManual && r.Items > 0)
+            .ToDictionary(r => r.Key, r => r.Items);
+        if (counts.Count > 0)
+        {
+            var targetCells = (int)Math.Round(_rarityRows.Sum(r => (double)r.Cells));
+            if (targetCells <= 0) targetCells = scan.Board.Items.Sum(i => i.AreaCells);
+
+            var simulation = MonteCarlo.Simulate(_pool.ToList(), counts, targetCells);
+            _lastMonteCarlo = simulation;
+            if (simulation is not null)
+            {
+                final = simulation.P50;
+                conservative = simulation.P10;
+                cap = simulation.P90;
+            }
+        }
+        else
+        {
+            _lastMonteCarlo = null;
         }
 
         ExpectedValue.Text = final.ToString("N0");
