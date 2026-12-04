@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
 using DukeApp.Services;
 using OpenCvSharp;
 
@@ -18,7 +20,7 @@ public static class TemplateMatcher
     // 图标在格子里大概占多大：覆盖常见情况
     private static readonly double[] Scales = { 0.70, 0.80, 0.88, 0.94, 1.00 };
 
-    private sealed record IconData(Mat Bgr, Mat Mask);
+    private sealed record IconData(Mat Bgr, Mat Mask, string Hash);
 
     private static readonly Dictionary<int, IconData?> Cache = new();
 
@@ -32,7 +34,17 @@ public static class TemplateMatcher
 
         var best = scores[0];
         if (best.Score < MinScore) return null;
-        if (scores.Count > 1 && best.Score - scores[1].Score < MinGap) return null;
+
+        // 图标一模一样的候选（高阶武备 Lv.40 / Lv.50 这种）本来就分不出来，
+        // 别把它们当成「两个候选互相竞争」，否则永远拒判。
+        var bestHash = LoadIcon(best.Item)?.Hash ?? "";
+        foreach (var other in scores.Skip(1))
+        {
+            var otherHash = LoadIcon(other.Item)?.Hash ?? "";
+            if (!string.IsNullOrEmpty(bestHash) && bestHash == otherHash) continue;
+            if (best.Score - other.Score < MinGap) return null;
+            break;
+        }
         return best;
     }
 
@@ -97,7 +109,9 @@ public static class TemplateMatcher
             var file = Path.Combine(AppPaths.ImageDir, item.ImageFile);
             if (!string.IsNullOrWhiteSpace(item.ImageFile) && File.Exists(file))
             {
-                using var src = Cv2.ImRead(file, ImreadModes.Unchanged);
+                var bytes = File.ReadAllBytes(file);
+                var hash = Convert.ToHexString(SHA256.HashData(bytes));
+                using var src = Cv2.ImDecode(bytes, ImreadModes.Unchanged);
                 if (!src.Empty())
                 {
                     if (src.Channels() == 4)
@@ -107,13 +121,13 @@ public static class TemplateMatcher
                         var mask = new Mat();
                         Cv2.ExtractChannel(src, mask, 3);
                         Cv2.Threshold(mask, mask, 40, 255, ThresholdTypes.Binary);
-                        result = new IconData(bgr, mask);
+                        result = new IconData(bgr, mask, hash);
                     }
                     else
                     {
                         var bgr = src.Clone();
                         var mask = new Mat(bgr.Rows, bgr.Cols, MatType.CV_8UC1, Scalar.White);
-                        result = new IconData(bgr, mask);
+                        result = new IconData(bgr, mask, hash);
                     }
                 }
             }
