@@ -1,32 +1,24 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using OpenCvSharp;
-using Windows.Graphics.Capture;
-using Windows.Graphics.DirectX;
-using Windows.Graphics.DirectX.Direct3D11;
-using Windows.Graphics.Imaging;
-using Windows.Security.Cryptography;
-using WinRT;
 
 namespace DukeApp.Core;
 
 /// <summary>
-/// 按进程抓游戏窗口（Windows Graphics Capture）。
-/// 抓到的图只有客户区，和窗口位置、遮挡、是否全屏都无关，宽高就是游戏渲染分辨率。
+/// 只取游戏窗口客户区那部分画面。
+/// 做法：找到进程主窗口 → 取客户区尺寸与屏幕坐标 → 从屏幕合成结果里裁这一块。
+/// 好处是拿到的是「游戏渲染分辨率」大小的图，和显示器布局无关；
+/// 代价是窗口被别的程序完全遮住时会截到遮挡物（正常游玩时游戏在前台，不受影响）。
 /// </summary>
-public sealed class GameCapture : IDisposable
+public static class GameCapture
 {
     public const string DefaultProcess = "ZenlessZoneZero";
 
-    public static GameCapture Shared { get; } = new();
-
-    private static readonly Guid GraphicsCaptureItemGuid =
-        new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
-
     [DllImport("user32.dll")]
-    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
@@ -35,16 +27,13 @@ public sealed class GameCapture : IDisposable
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool GetClientRect(IntPtr hWnd, out Rect rect);
 
-    [DllImport("d3d11.dll")]
-    private static extern int D3D11CreateDevice(
-        IntPtr adapter, int driverType, IntPtr software, uint flags,
-        IntPtr featureLevels, uint featureLevelCount, uint sdkVersion,
-        out IntPtr device, out int featureLevel, out IntPtr context);
-
-    [DllImport("d3d11.dll")]
-    private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr hWnd, ref Point point);
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -57,191 +46,81 @@ public sealed class GameCapture : IDisposable
         public int Bottom;
     }
 
-    [ComImport]
-    [Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IGraphicsCaptureItemInterop
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point
     {
-        IntPtr CreateForWindow([In] IntPtr window, [In] ref Guid iid);
+        public int X;
+        public int Y;
     }
 
-    private readonly object _lock = new();
-    private Direct3D11CaptureFramePool? _pool;
-    private GraphicsCaptureSession? _session;
-    private IDirect3DDevice? _device;
-    private Mat? _latest;
-    private int _width;
-    private int _height;
-    private long _frames;
-    private bool _started;
+    public static string LastError { get; private set; } = "";
+    public static (int Width, int Height) GameSize { get; private set; }
+    public static bool IsReady => GameSize.Width > 0 && GameSize.Height > 0;
 
-    /// <summary>抓到的最后一帧（调用方负责 Dispose）。</summary>
-    public Mat? TryGrab()
+    public static string ProcessName =>
+        Environment.GetEnvironmentVariable("DUKE_PROCESS") ?? DefaultProcess;
+
+    /// <summary>抓一帧游戏画面；失败返回 null，调用方退回整屏。</summary>
+    public static Mat? Grab()
     {
-        EnsureStarted();
-        lock (_lock)
-        {
-            if (_latest is null || _latest.Empty()) return null;
-            var copy = _latest.Clone();
-            _latest.Dispose();
-            _latest = null;
-            return copy;
-        }
-    }
+        var hwnd = FindWindow(ProcessName);
+        if (hwnd == IntPtr.Zero) return Fail("找不到游戏窗口");
+        if (IsIconic(hwnd)) return Fail("游戏窗口最小化了");
 
-    public bool IsReady => _started;
+        if (!GetClientRect(hwnd, out var rect)) return Fail("读窗口尺寸失败");
+        var w = rect.Right - rect.Left;
+        var h = rect.Bottom - rect.Top;
+        if (w < 320 || h < 200) return Fail($"窗口太小 {w}×{h}");
 
-    public string LastError { get; private set; } = "";
-
-    /// <summary>让设置页能主动探一下当前有没有抓到游戏。</summary>
-    public void TryStart() => EnsureStarted();
-
-    /// <summary>给界面显示的状态文字：连上就报分辨率，没连上报原因。</summary>
-    public string Status => _session is null
-        ? (LastError.Length > 0 ? LastError : "未连接")
-        : $"{_width}×{_height}";
-
-    private void EnsureStarted()
-    {
-        if (_session is not null) return;
-
-        var hwnd = FindWindow(DefaultProcess);
-        if (hwnd == IntPtr.Zero)
-        {
-            LastError = "找不到游戏窗口";
-            return;
-        }
+        var origin = new Point { X = 0, Y = 0 };
+        if (!ClientToScreen(hwnd, ref origin)) return Fail("取窗口屏幕坐标失败");
 
         try
         {
-            var item = CreateItem(hwnd);
-            if (item is null)
+            using var bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(bitmap))
             {
-                LastError = "创建捕获项失败";
-                return;
+                graphics.CopyFromScreen(
+                    origin.X, origin.Y, 0, 0,
+                    new System.Drawing.Size(w, h),
+                    CopyPixelOperation.SourceCopy);
             }
 
-            _device ??= CreateDevice();
-            if (_device is null)
+            var data = bitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly,
+                PixelFormat.Format32bppArgb);
+            Mat bgr;
+            try
             {
-                LastError = "创建 D3D 设备失败";
-                return;
+                using var bgra = Mat.FromPixelData(h, w, MatType.CV_8UC4, data.Scan0, data.Stride);
+                bgr = new Mat();
+                Cv2.CvtColor(bgra, bgr, ColorConversionCodes.BGRA2BGR);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
             }
 
-            _width = item.Size.Width;
-            _height = item.Size.Height;
-            _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-                _device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, item.Size);
-            _pool.FrameArrived += OnFrameArrived;
-            _session = _pool.CreateCaptureSession(item);
-            _session.IsCursorCaptureEnabled = false;
-            _session.StartCapture();
-            _started = true;
+            var mean = Cv2.Mean(bgr);
+            if (mean.Val0 + mean.Val1 + mean.Val2 < 12)
+            {
+                bgr.Dispose();
+                return Fail("截到黑屏（游戏可能是独占全屏）");
+            }
+
+            GameSize = (w, h);
             LastError = "";
+            return bgr;
         }
         catch (Exception ex)
         {
-            LastError = ex.Message;
-            Stop();
+            return Fail(ex.Message);
         }
     }
 
-    /// <summary>游戏的渲染分辨率；还没抓到帧时是 0。</summary>
-    public (int Width, int Height) GameSize => (_width, _height);
-
-    public long FrameCount => _frames;
-
-    private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
+    private static Mat? Fail(string reason)
     {
-        using var frame = (Direct3D11CaptureFrame)args;
-        {
-            var size = frame.ContentSize;
-            if (size.Width != _width || size.Height != _height)
-            {
-                _width = size.Width;
-                _height = size.Height;
-                try
-                {
-                    sender.Recreate(_device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
-                }
-                catch
-                {
-                    // 窗口在拖动/最小化时 recreate 可能失败，下一帧再说
-                }
-                return;
-            }
-
-            try
-            {
-                using var bitmap = ToSoftwareBitmap(frame);
-                if (bitmap is null) return;
-                var buffer = bitmap.LockBuffer(BitmapBufferAccessMode.Read);
-                using (buffer)
-                {
-                    var reference = buffer.CreateReference();
-                    using (reference)
-                    {
-                        var access = reference.As<IMemoryBufferByteAccess>();
-                        access.GetBuffer(out var data, out var capacity);
-                        using var mat = Mat.FromPixelData(_height, _width, MatType.CV_8UC4, data, _width * 4);
-                        lock (_lock)
-                        {
-                            _latest?.Dispose();
-                            _latest = mat.Clone();
-                            _frames++;
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                // 单帧失败忽略
-            }
-        }
-    }
-
-    private static SoftwareBitmap? ToSoftwareBitmap(Direct3D11CaptureFrame frame)
-    {
-        var task = SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
-        return task.GetAwaiter().GetResult();
-    }
-
-    [ComImport]
-    [Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IMemoryBufferByteAccess
-    {
-        void GetBuffer(out IntPtr buffer, out uint capacity);
-    }
-
-    private static GraphicsCaptureItem? CreateItem(IntPtr hwnd)
-    {
-        var interop = GraphicsCaptureItem.As<IGraphicsCaptureItemInterop>();
-        var iid = GraphicsCaptureItemGuid;
-        var ptr = interop.CreateForWindow(hwnd, ref iid);
-        return ptr == IntPtr.Zero ? null : Marshal.GetObjectForIUnknown(ptr).As<GraphicsCaptureItem>();
-    }
-
-    private static IDirect3DDevice? CreateDevice()
-    {
-        var result = D3D11CreateDevice(
-            IntPtr.Zero, 1 /* HARDWARE */, IntPtr.Zero, 0x0020 /* BGRA */,
-            IntPtr.Zero, 0, 7 /* SDK_VERSION */, out var device, out _, out var context);
-        if (result != 0 || device == IntPtr.Zero) return null;
-
-        try
-        {
-            var dxgi = Marshal.GetObjectForIUnknown(device);
-            var dxgiPtr = Marshal.GetComInterfaceForObject(dxgi, typeof(object));
-            if (CreateDirect3D11DeviceFromDXGIDevice(dxgiPtr, out var graphics) != 0)
-                return null;
-            return Marshal.GetObjectForIUnknown(graphics).As<IDirect3DDevice>();
-        }
-        finally
-        {
-            if (context != IntPtr.Zero) Marshal.Release(context);
-            if (device != IntPtr.Zero) Marshal.Release(device);
-        }
+        LastError = reason;
+        return null;
     }
 
     /// <summary>找进程主窗口：同一 PID 下客户区面积最大的可见窗口。</summary>
@@ -258,8 +137,8 @@ public sealed class GameCapture : IDisposable
                 {
                     GetWindowThreadProcessId(hwnd, out var owner);
                     if (owner != pid || !IsWindowVisible(hwnd)) return true;
-                    if (!GetClientRect(hwnd, out var rect)) return true;
-                    var area = (long)(rect.Right - rect.Left) * (rect.Bottom - rect.Top);
+                    if (!GetClientRect(hwnd, out var r)) return true;
+                    var area = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
                     if (area <= bestArea) return true;
                     bestArea = area;
                     best = hwnd;
@@ -270,7 +149,7 @@ public sealed class GameCapture : IDisposable
             }
             catch
             {
-                // 权限不足时忽略这个进程
+                // 权限不足换下一个
             }
             finally
             {
@@ -278,36 +157,5 @@ public sealed class GameCapture : IDisposable
             }
         }
         return IntPtr.Zero;
-    }
-
-    private void Stop()
-    {
-        try
-        {
-            _session?.Dispose();
-        }
-        catch
-        {
-        }
-        try
-        {
-            _pool?.Dispose();
-        }
-        catch
-        {
-        }
-        _session = null;
-        _pool = null;
-        _started = false;
-    }
-
-    public void Dispose()
-    {
-        Stop();
-        lock (_lock)
-        {
-            _latest?.Dispose();
-            _latest = null;
-        }
     }
 }

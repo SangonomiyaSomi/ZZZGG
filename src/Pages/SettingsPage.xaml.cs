@@ -47,8 +47,12 @@ public sealed partial class SettingsPage : Page
         ResetRateButton.Content = I18n.T("settings.reset_rate");
         LearnLabel.Text = I18n.T("settings.learn_info_label");
         LearnInfo.Text = BuildLearnInfo();
-        GameCapture.Shared.TryStart();
-        CaptureInfo.Text = I18n.T("settings.capture_value", GameCapture.Shared.Status);
+        var capture = GameCapture.Grab();
+        capture?.Dispose();
+        CaptureInfo.Text = I18n.T(
+            "settings.capture_value",
+            GameCapture.IsReady ? $"{GameCapture.GameSize.Width}×{GameCapture.GameSize.Height}"
+                : GameCapture.LastError);
         NoteLabel.Text = I18n.T("settings.note");
         AuthorLabel.Text = I18n.T("settings.author");
         DisclaimerLabel.Text = I18n.T("settings.disclaimer");
