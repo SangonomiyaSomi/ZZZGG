@@ -93,7 +93,9 @@
     "always_on_top": "窗口置顶",
     "reset_rate": "重置盈亏比例计数",
     "reset_rate_confirm": "三档估值的胜率统计会清零，已记录的上一局数据不受影响。确认重置吗？",
-    "reset_rate_done": "盈亏比例计数已清零"
+    "reset_rate_done": "盈亏比例计数已清零",
+    "learn_info_label": "学习进度",
+    "learn_info": "大众 {0} 局 · 新贵 {1} 局 · 富豪 {2} 局 · 有价值观测 {3} 条"
   },
   "text": {
     "note_text": "老实赚钱，很枯燥吧~和我一起，成为ZZZ\"赌神\"吧",

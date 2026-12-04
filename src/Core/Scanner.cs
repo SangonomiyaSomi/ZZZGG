@@ -39,12 +39,16 @@ public enum BoardKind
 public static class Scanner
 {
     public static ScanResult? ReadBoard(
-        Mat bgr, IReadOnlyList<Item> pool, Dictionary<string, double> qualityHues, int minItems = 8)
+        Mat bgr,
+        IReadOnlyList<Item> pool,
+        Dictionary<string, double> qualityHues,
+        int minItems = 8,
+        IReadOnlyDictionary<string, double>? valueScale = null)
     {
-        var auction = TryRead(bgr, pool, qualityHues, BoardLocator.AuctionRoi, minItems, BoardKind.Auction);
+        var auction = TryRead(bgr, pool, qualityHues, BoardLocator.AuctionRoi, minItems, BoardKind.Auction, valueScale);
         if (auction is not null) return auction;
 
-        return TryRead(bgr, pool, qualityHues, BoardLocator.SettlementRoi, 12, BoardKind.Settlement);
+        return TryRead(bgr, pool, qualityHues, BoardLocator.SettlementRoi, 12, BoardKind.Settlement, valueScale);
     }
 
     private static ScanResult? TryRead(
@@ -53,7 +57,8 @@ public static class Scanner
         Dictionary<string, double> qualityHues,
         BoardLocator.Roi roi,
         int minItems,
-        BoardKind kind)
+        BoardKind kind,
+        IReadOnlyDictionary<string, double>? valueScale)
     {
         var grid = BoardLocator.FindGrid(bgr, 12, 10, roi);
         if (grid is null) return null;
@@ -99,7 +104,7 @@ public static class Scanner
         if (covered < 0.20 || covered > 0.98) return null;
 
         var estimates = board.Items
-            .Select(item => Valuation.EstimateFor(pool.ToList(), ToObservation(item)))
+            .Select(item => Valuation.EstimateFor(pool.ToList(), ToObservation(item), valueScale))
             .ToList();
 
         var (expected, conservative, bidCap) = Valuation.Advice(estimates);

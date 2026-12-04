@@ -219,7 +219,7 @@ public sealed partial class AuctionPage : Page
                         }
                         _pendingMode = null;
 
-                        scan = Scanner.ReadBoard(frame!, _pool, _hues);
+                        scan = Scanner.ReadBoard(frame!, _pool, _hues, 8, _valueScale);
                         if (scan is { Kind: BoardKind.Auction })
                         {
                             // 板面变了立刻 OCR；板面没变但隔了 1.5 秒也重读一次，
@@ -291,14 +291,16 @@ public sealed partial class AuctionPage : Page
 
                             var boardReady = _settleCells >= 60
                                 && (DateTime.UtcNow - _settleCellsAt).TotalSeconds >= 2.0;
-                            var giveUp = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 10.0;
+                            var giveUp = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 25.0;
 
-                            // 两个数字都读到才学习；10 秒还读不齐就不等了，先把数量学掉
-                            var haveNumbers = boxValue is not null && winnerCost is not null;
+                            // 至少要读到「盲盒价值」才学习——没有它就只能学件数，
+                            // 而「件数 → 实际价值」这条观测是反解有效单价的唯一数据源。
+                            // 25 秒还读不到才认栽，先把件数学掉。
+                            var haveValue = boxValue is not null;
 
                             if (!_settleLearned && (boardReady || giveUp)
                                 && scan.Signature != _settleSignature
-                                && (haveNumbers || giveUp))
+                                && (haveValue || giveUp))
                             {
                                 _settleSignature = scan.Signature;
                                 _settleLearned = true;
@@ -363,7 +365,7 @@ public sealed partial class AuctionPage : Page
 
         // 主界面顶部显示「上一局」的盈亏比例（实际价值 ÷ 我方三种估值）
         var estimates = scan.Board.Items
-            .Select(i => Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(i)))
+            .Select(i => Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(i), _valueScale))
             .ToList();
         var advice = Valuation.Advice(estimates);
         var expected = (long)advice.Expected;
@@ -602,7 +604,7 @@ public sealed partial class AuctionPage : Page
         var stats = StatsData.Current;
         var poolList = _pool.ToList();
         var estimates = scan.Board.Items
-            .Select(i => Valuation.EstimateFor(poolList, Scanner.ToObservation(i)))
+            .Select(i => Valuation.EstimateFor(poolList, Scanner.ToObservation(i), _valueScale))
             .ToList();
         var advice = Valuation.Advice(estimates, 0.8);
 
@@ -736,7 +738,7 @@ public sealed partial class AuctionPage : Page
                 Item = item,
                 Estimate = index < scan.Estimates.Count
                     ? scan.Estimates[index]
-                    : Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(item)),
+                    : Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(item), _valueScale),
             })
             .OrderBy(x => x.Item.Row).ThenBy(x => x.Item.Col)
             .ToList();

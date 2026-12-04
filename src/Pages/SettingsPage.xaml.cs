@@ -44,6 +44,8 @@ public sealed partial class SettingsPage : Page
         ResetButton.Content = I18n.T("settings.reset_prob");
         ResetRateLabel.Text = I18n.T("settings.reset_rate");
         ResetRateButton.Content = I18n.T("settings.reset_rate");
+        LearnLabel.Text = I18n.T("settings.learn_info_label");
+        LearnInfo.Text = BuildLearnInfo();
         NoteLabel.Text = I18n.T("settings.note");
         AuthorLabel.Text = I18n.T("settings.author");
         DisclaimerLabel.Text = I18n.T("settings.disclaimer");
@@ -70,6 +72,25 @@ public sealed partial class SettingsPage : Page
         ResetButton.BorderBrush = Theme.Line;
         ResetButton.CornerRadius = new CornerRadius(8);
         ResetButton.Foreground = Theme.TextPrimary;
+    }
+
+    /// <summary>把「每个场学了多少局、攒了多少条价值观测」摊开给用户看。</summary>
+    private static string BuildLearnInfo()
+    {
+        static int Samples(string mode)
+        {
+            var stat = ProbabilityStore.GetMode(mode);
+            return stat.Qualities.TryGetValue("C", out var c) ? c.Samples : 0;
+        }
+
+        var rounds = StatsData.Current.Rounds;
+        var valueSamples = rounds.Count(r => r.TotalValue > 0);
+        return I18n.T(
+            "settings.learn_info",
+            Samples("common"),
+            Samples("newrich"),
+            Samples("rich"),
+            valueSamples);
     }
 
     private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
