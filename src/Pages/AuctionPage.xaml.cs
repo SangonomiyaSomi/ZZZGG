@@ -465,7 +465,7 @@ public sealed partial class AuctionPage : Page
             rateRow.ColumnDefinitions.Add(
                 new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        void AddRate(int column, string label, double? ratio)
+        void AddRate(int column, string label, int wins, int total)
         {
             var block = new StackPanel { Spacing = 1 };
             block.Children.Add(new TextBlock
@@ -476,18 +476,21 @@ public sealed partial class AuctionPage : Page
             });
             block.Children.Add(new TextBlock
             {
-                Text = ratio is { } r ? "×" + r.ToString("0.00") : "—",
+                Text = StatsData.WinRate(wins, total) is { } r
+                    ? (r * 100).ToString("0") + "%"
+                    : "—",
                 FontSize = 14,
                 FontFamily = new FontFamily("Consolas"),
-                Foreground = Theme.Brush(ratio is { } rr && rr >= 1 ? "#5FD38D" : "#E5484D"),
+                Foreground = Theme.Brush("#5FD38D"),
             });
             rateRow.Children.Add(block);
             XamlGrid.SetColumn(block, column);
         }
 
-        AddRate(0, I18n.T("ui.rate_expected"), StatsData.Ratio(boxValue, stats.LastExpected));
-        AddRate(1, I18n.T("ui.rate_conservative"), StatsData.Ratio(boxValue, stats.LastConservative));
-        AddRate(2, I18n.T("ui.rate_cap"), StatsData.Ratio(boxValue, stats.LastBidCap));
+        AddRate(0, I18n.T("ui.rate_expected"), stats.ExpectedWins, stats.ExpectedTotal);
+        AddRate(1, I18n.T("ui.rate_conservative"),
+            stats.ConservativeWins, stats.ConservativeTotal);
+        AddRate(2, I18n.T("ui.rate_cap"), stats.CapWins, stats.CapTotal);
         rateBlock.Children.Add(rateRow);
 
         var winRateHost = new StackPanel();

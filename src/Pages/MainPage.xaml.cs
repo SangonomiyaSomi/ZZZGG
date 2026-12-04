@@ -136,10 +136,10 @@ public sealed partial class MainPage : Page
         NetValue.Text = stats.LastBoxValue is { } bv ? bv.ToString("N0") : "—";
         NetValue.Foreground = Theme.TextPrimary;
 
-        // 第三格：上局实际价值相对我方三种估值的比例（>1 说明估低了）
+        // 第三格：按三种估值出价的胜率（赚的次数 ÷ 总次数）
         BestLabel.Text = I18n.T("ui.rate_title");
         BestValue.Inlines.Clear();
-        void AddRateText(string label, double? ratio)
+        void AddRateText(string label, int wins, int total)
         {
             BestValue.Inlines.Add(new Run
             {
@@ -149,20 +149,21 @@ public sealed partial class MainPage : Page
             });
             BestValue.Inlines.Add(new Run
             {
-                Text = ratio is { } r ? "×" + r.ToString("0.00") : "—",
+                Text = StatsData.WinRate(wins, total) is { } r
+                    ? (r * 100).ToString("0") + "%"
+                    : "—",
                 FontSize = 12,
-                Foreground = ratio is { } rr && rr >= 1
-                    ? Theme.AccentBrush
-                    : Theme.Brush("#E5484D"),
+                Foreground = Theme.AccentBrush,
             });
             BestValue.Inlines.Add(new Run { Text = "   ", FontSize = 10 });
         }
 
-        if (hasLast && stats.LastBoxValue is { } lastBox)
+        if (stats.ExpectedTotal > 0 || stats.ConservativeTotal > 0 || stats.CapTotal > 0)
         {
-            AddRateText(I18n.T("ui.rate_expected"), StatsData.Ratio(lastBox, stats.LastExpected));
-            AddRateText(I18n.T("ui.rate_conservative"), StatsData.Ratio(lastBox, stats.LastConservative));
-            AddRateText(I18n.T("ui.rate_cap"), StatsData.Ratio(lastBox, stats.LastBidCap));
+            AddRateText(I18n.T("ui.rate_expected"), stats.ExpectedWins, stats.ExpectedTotal);
+            AddRateText(I18n.T("ui.rate_conservative"),
+                stats.ConservativeWins, stats.ConservativeTotal);
+            AddRateText(I18n.T("ui.rate_cap"), stats.CapWins, stats.CapTotal);
         }
         else
         {

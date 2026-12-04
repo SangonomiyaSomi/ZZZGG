@@ -65,7 +65,7 @@
     "last_expected": "Last estimate",
     "confirmed": "{} confirmed",
     "candidates": "{0} candidates",
-    "rate_title": "Last value / estimate",
+    "rate_title": "Win rate by estimate",
     "rate_expected": "Exp",
     "rate_conservative": "Floor",
     "rate_cap": "Cap"

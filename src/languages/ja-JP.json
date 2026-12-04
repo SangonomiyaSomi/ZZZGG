@@ -65,7 +65,7 @@
     "last_expected": "前回の推定値",
     "confirmed": "{} 件確定",
     "candidates": "{0} 候補",
-    "rate_title": "前回 実価値÷推定値",
+    "rate_title": "推定値ごとの的中率",
     "rate_expected": "期待",
     "rate_conservative": "下限",
     "rate_cap": "上限"
