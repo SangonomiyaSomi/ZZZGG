@@ -39,6 +39,19 @@ else
     Console.WriteLine("  品质分布: " + string.Join("  ", counts.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value}")));
 }
 
+if (dbPath is not null)
+{
+    var pool = Database.LoadItems(dbPath);
+    Console.WriteLine($"--- 名字匹配自测（库内 {pool.Count} 件）---");
+    foreach (var sample in new[] { "神秘海螺", "电路核心", "赤焰宁光", "传奇武备·强攻·改-Lv.60", "蓬 台", "没这东西" })
+    {
+        var hit = ItemMatcher.Find(new[] { sample }, pool);
+        Console.WriteLine(hit is null
+            ? $"  「{sample}」 -> 无"
+            : $"  「{sample}」 -> {hit.Value.Item.Name} ({hit.Value.Item.Quality} {hit.Value.Item.Value:N0}) score={hit.Value.Score:F3}");
+    }
+}
+
 if (dbPath is not null && settleGrid is not null)
 {
     var hues = Database.LoadQualityHues(dbPath);
@@ -50,4 +63,3 @@ if (dbPath is not null && settleGrid is not null)
     }
 }
 return 0;
-
