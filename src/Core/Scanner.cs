@@ -220,7 +220,7 @@ public static class Scanner
             if (candidates.Count == 0) continue;
 
             var bbox = item.Bbox;
-            var hit = IconMatcher.Recognize(bgr, new Rect(bbox.X, bbox.Y, bbox.W, bbox.H), candidates);
+            var hit = TemplateMatcher.Recognize(bgr, new Rect(bbox.X, bbox.Y, bbox.W, bbox.H), candidates);
             if (hit is null) continue;
 
             item.ItemId = hit.Value.Item.AuctionId;
