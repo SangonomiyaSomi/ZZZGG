@@ -220,6 +220,7 @@ public sealed partial class AuctionPage : Page
                         _pendingMode = null;
 
                         scan = Scanner.ReadBoard(frame!, _pool, _hues, 8, _valueScale);
+
                         if (scan is { Kind: BoardKind.Auction })
                         {
                             // 板面变了立刻 OCR；板面没变但隔了 1.5 秒也重读一次，
@@ -269,9 +270,18 @@ public sealed partial class AuctionPage : Page
                             winnerCost ??= _lastWinnerCost;
                         }
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // 抓屏失败就等下一轮
+                        // 抓屏或识别失败：写下来方便排查，下一轮再试
+                        try
+                        {
+                            System.IO.File.WriteAllText(
+                                System.IO.Path.Combine(AppPaths.DataDir, "last_error.txt"),
+                                $"{DateTime.Now:O}{Environment.NewLine}{ex}");
+                        }
+                        catch
+                        {
+                        }
                     }
 
                     if (scan is not null)
