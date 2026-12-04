@@ -105,6 +105,12 @@
                             Click="OnResetRateClick"/>
                 </StackPanel>
 
+                <!-- 学习进度：让「到底学到了什么」变成看得见的数字 -->
+                <StackPanel Spacing="4">
+                    <TextBlock x:Name="LearnLabel" FontSize="12" Foreground="#A8AEB6"/>
+                    <TextBlock x:Name="LearnInfo" FontSize="11" Foreground="#7A8088" TextWrapping="Wrap"/>
+                </StackPanel>
+
                 <Border Height="1" Background="#2A2E36"/>
 
                 <!-- 备注 / 作者 / 声明 -->

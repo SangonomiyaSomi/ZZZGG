@@ -93,7 +93,9 @@
     "always_on_top": "視窗置頂",
     "reset_rate": "重置盈虧比例計數",
     "reset_rate_confirm": "三檔估值的勝率統計會清零，已記錄的上一局資料不受影響。確認重置嗎？",
-    "reset_rate_done": "盈虧比例計數已清零"
+    "reset_rate_done": "盈虧比例計數已清零",
+    "learn_info_label": "學習進度",
+    "learn_info": "大眾 {0} 局 · 新貴 {1} 局 · 富豪 {2} 局 · 有價值觀測 {3} 條"
   },
   "text": {
     "note_text": "老實賺錢，很枯燥吧~和我一起，成為ZZZ「賭神」吧",

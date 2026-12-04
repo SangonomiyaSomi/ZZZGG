@@ -27,7 +27,13 @@ public sealed class Estimate
 
     public Item? Only => Known ?? (Candidates.Count == 1 ? Candidates[0] : null);
 
-    public double Expected => Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum();
+    /// <summary>
+    /// 该品质的「有效单价 / 池子均价」。游戏爆率偏向便宜货时它会小于 1，
+    /// 由 ValueModel 从实战数据反解出来；样本不够时恒为 1，不影响估值。
+    /// </summary>
+    public double ValueScale { get; set; } = 1.0;
+
+    public double Expected => (Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum()) * ValueScale;
 
     /// <summary>候选少到可以直接列出名字给玩家看。</summary>
     public bool NearlyKnown => Candidates.Count is > 1 and <= 3;
@@ -45,9 +51,9 @@ public sealed class Estimate
         foreach (var (value, p) in pairs)
         {
             cumulative += p;
-            if (cumulative >= q) return value;
+            if (cumulative >= q) return value * ValueScale;
         }
-        return pairs[^1].Value;
+        return pairs[^1].Value * ValueScale;
     }
 }
 
@@ -91,7 +97,10 @@ public static class Valuation
     public static List<Item> ByQualityAndSize(List<Item> pool, Observation obs)
         => Filter(pool, obs, strictSize: true, strictType: false);
 
-    public static Estimate EstimateFor(List<Item> pool, Observation obs)
+    public static Estimate EstimateFor(
+        List<Item> pool,
+        Observation obs,
+        IReadOnlyDictionary<string, double>? valueScale = null)
     {
         var candidates = FilterCandidates(pool, obs);
         var uniform = !candidates.Any(c => c.DropRate > 0);
@@ -109,7 +118,21 @@ public static class Valuation
             var total = candidates.Sum(c => c.DropRate);
             probs = candidates.Select(c => c.DropRate / total).ToArray();
         }
-        return new Estimate { Observation = obs, Candidates = candidates, Probabilities = probs, Uniform = uniform };
+        var estimate = new Estimate
+        {
+            Observation = obs,
+            Candidates = candidates,
+            Probabilities = probs,
+            Uniform = uniform,
+        };
+
+        if (valueScale is not null && obs.Quality is not null
+            && valueScale.TryGetValue(obs.Quality, out var scale) && scale > 0)
+        {
+            estimate.ValueScale = scale;
+        }
+
+        return estimate;
     }
 
     /// <summary>整箱期望 / 保守值（各块 30% 分位之和）/ 建议上限。</summary>
