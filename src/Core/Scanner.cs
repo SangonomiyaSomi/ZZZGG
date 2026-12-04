@@ -220,12 +220,17 @@ public static class Scanner
             if (candidates.Count == 0) continue;
 
             var bbox = item.Bbox;
-            var hit = TemplateMatcher.Recognize(bgr, new Rect(bbox.X, bbox.Y, bbox.W, bbox.H), candidates);
-            if (hit is null) continue;
-
-            item.ItemId = hit.Value.Item.AuctionId;
-            item.ItemName = hit.Value.Item.Name;
-            item.ItemScore = hit.Value.Score;
+            var match = TemplateMatcher.Match(bgr, new Rect(bbox.X, bbox.Y, bbox.W, bbox.H), candidates);
+            item.ItemScore = match.Score;
+            if (match.Item is { } found)
+            {
+                item.ItemId = found.AuctionId;
+                item.ItemName = found.Name;
+            }
+            else if (match.Hint is { } hint)
+            {
+                item.ItemName = hint;
+            }
         }
     }
 

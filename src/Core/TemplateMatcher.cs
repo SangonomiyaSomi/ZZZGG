@@ -14,11 +14,11 @@ namespace DukeApp.Core;
 /// </summary>
 public static class TemplateMatcher
 {
-    private const double MinScore = 0.80;
+    private const double MinScore = 0.60;
     private const double MinGap = 0.15;
 
     // 图标在格子里大概占多大：覆盖常见情况
-    private static readonly double[] Scales = { 0.70, 0.80, 0.88, 0.94, 1.00 };
+    private static readonly double[] Scales = { 0.65, 0.82, 1.00 };
 
     private sealed record IconData(Mat Bgr, Mat Mask, string Hash);
 
@@ -48,6 +48,34 @@ public static class TemplateMatcher
         return best;
     }
 
+    /// <summary>
+    /// 一次算完：认得出就返回藏品，认不准就把最可能的两个写成提示串。
+    /// </summary>
+    public static (Item? Item, double Score, string? Hint) Match(
+        Mat bgr, Rect cell, IReadOnlyList<Item> candidates)
+    {
+        if (candidates.Count == 0) return (null, 0, null);
+        if (candidates.Count == 1) return (candidates[0], 1.0, null);
+
+        var scores = Explain(bgr, cell, candidates);
+        if (scores.Count == 0) return (null, 0, null);
+
+        var best = scores[0];
+        var bestHash = LoadIcon(best.Item)?.Hash ?? "";
+        foreach (var other in scores.Skip(1))
+        {
+            var otherHash = LoadIcon(other.Item)?.Hash ?? "";
+            if (!string.IsNullOrEmpty(bestHash) && bestHash == otherHash) continue;
+            if (best.Score - other.Score < MinGap)
+                return (null, best.Score, $"{best.Item.Name} / {other.Item.Name}?");
+            return (best.Item, best.Score, null);
+        }
+
+        return best.Score >= MinScore
+            ? (best.Item, best.Score, null)
+            : (null, best.Score, $"{best.Item.Name} / ?");
+    }
+
     public static List<(Item Item, double Score)> Explain(Mat bgr, Rect cell, IReadOnlyList<Item> candidates)
     {
         var output = new List<(Item, double)>();
@@ -58,7 +86,25 @@ public static class TemplateMatcher
         var h = Math.Min(bgr.Rows - y, cell.Height - pad * 2);
         if (w < 16 || h < 16) return output;
 
-        using var square = new Mat(bgr, new Rect(x, y, w, h)).Clone();
+        // 匹配前先缩到 110 以内：34 块 × 多候选 × 多尺度，原尺寸太慢
+        using var raw = new Mat(bgr, new Rect(x, y, w, h)).Clone();
+        var maxSide = Math.Max(w, h);
+        Mat square;
+        var scaledDown = maxSide > 80;
+        if (scaledDown)
+        {
+            var ratio = 80.0 / maxSide;
+            w = Math.Max(16, (int)Math.Round(w * ratio));
+            h = Math.Max(16, (int)Math.Round(h * ratio));
+            square = new Mat();
+            Cv2.Resize(raw, square, new Size(w, h), 0, 0, InterpolationFlags.Area);
+        }
+        else
+        {
+            square = raw.Clone();
+        }
+
+        using var _square = square;
 
         foreach (var item in candidates)
         {
@@ -66,6 +112,46 @@ public static class TemplateMatcher
             if (icon is null) continue;
 
             double best = 0;
+            foreach (var scale in Scales)
+            {
+                var tw = (int)Math.Round(w * scale);
+                var th = (int)Math.Round(h * scale);
+                if (tw < 12 || th < 12 || tw > w || th > h) continue;
+
+                using var tplBgr = new Mat();
+                using var tplMask = new Mat();
+                Cv2.Resize(icon.Bgr, tplBgr, new Size(tw, th), 0, 0, InterpolationFlags.Area);
+                Cv2.Resize(icon.Mask, tplMask, new Size(tw, th), 0, 0, InterpolationFlags.Nearest);
+
+                using var result = new Mat();
+                try
+                {
+                    Cv2.MatchTemplate(square, tplBgr, result, TemplateMatchModes.CCoeffNormed);
+                }
+                catch (OpenCVException)
+                {
+                    continue;
+                }
+
+                if (result.Empty()) continue;
+                Cv2.MinMaxLoc(result, out double _, out double max);
+                if (max > best) best = max;
+            }
+
+            output.Add((item, best));
+        }
+
+        output.Sort((a, b) => b.Item2.CompareTo(a.Item2));
+
+        // 第二段：前 3 名用带蒙版的方式重算，蒙版忽略图标透明区，分数更准。
+        // 只算 3 个，代价可以忽略；能明显改善多格块（图案在格里占得小）的区分度。
+        for (var i = 0; i < Math.Min(3, output.Count); i++)
+        {
+            var (item, coarse) = output[i];
+            var icon = LoadIcon(item);
+            if (icon is null) continue;
+
+            double refined = coarse;
             foreach (var scale in Scales)
             {
                 var tw = (int)Math.Round(w * scale);
@@ -89,10 +175,10 @@ public static class TemplateMatcher
 
                 if (result.Empty()) continue;
                 Cv2.MinMaxLoc(result, out double _, out double max);
-                if (max > best) best = max;
+                if (max > refined) refined = max;
             }
 
-            output.Add((item, best));
+            output[i] = (item, refined);
         }
 
         output.Sort((a, b) => b.Item2.CompareTo(a.Item2));
