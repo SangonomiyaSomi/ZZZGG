@@ -139,38 +139,46 @@ public sealed partial class MainPage : Page
         // 第三格：按三种估值出价的胜率（赚的次数 ÷ 总次数）
         BestLabel.Text = I18n.T("ui.rate_title");
         BestValue.Children.Clear();
-        void AddRateText(string label, int wins, int total)
+        void AddRateText(int column, string label, int wins, int total)
         {
-            var block = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            var block = new StackPanel
+            {
+                Spacing = 1,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
             block.Children.Add(new TextBlock
             {
                 Text = label,
                 FontSize = 10,
                 Foreground = Theme.TextSecondary,
+                HorizontalAlignment = HorizontalAlignment.Center,
             });
             var percent = new TextBlock
             {
                 Text = StatsData.WinRate(wins, total) is { } r
                     ? (r * 100).ToString("0") + "%"
                     : "—",
-                FontSize = 12,
+                FontSize = 14,
                 Foreground = Theme.AccentBrush,
                 // 悬停看原始计数
                 Tag = total > 0 ? $"{wins} / {total}" : null,
+                HorizontalAlignment = HorizontalAlignment.Center,
             };
             ToolTipService.SetToolTip(
                 percent,
                 total > 0 ? I18n.T("ui.rate_tooltip", wins, total) : I18n.T("ui.rate_tooltip_empty"));
             block.Children.Add(percent);
             BestValue.Children.Add(block);
+            Microsoft.UI.Xaml.Controls.Grid.SetColumn(block, column);
         }
 
         if (stats.ExpectedTotal > 0 || stats.ConservativeTotal > 0 || stats.CapTotal > 0)
         {
-            AddRateText(I18n.T("ui.rate_expected"), stats.ExpectedWins, stats.ExpectedTotal);
-            AddRateText(I18n.T("ui.rate_conservative"),
+            AddRateText(0, I18n.T("ui.rate_expected"), stats.ExpectedWins, stats.ExpectedTotal);
+            AddRateText(1, I18n.T("ui.rate_conservative"),
                 stats.ConservativeWins, stats.ConservativeTotal);
-            AddRateText(I18n.T("ui.rate_cap"), stats.CapWins, stats.CapTotal);
+            AddRateText(2, I18n.T("ui.rate_cap"), stats.CapWins, stats.CapTotal);
         }
         else
         {
