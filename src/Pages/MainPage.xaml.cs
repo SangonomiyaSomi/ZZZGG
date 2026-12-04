@@ -7,6 +7,7 @@ using DukeApp.Services;
 using OpenCvSharp;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 
 namespace DukeApp.Pages;
@@ -135,9 +136,43 @@ public sealed partial class MainPage : Page
         NetValue.Text = stats.LastBoxValue is { } bv ? bv.ToString("N0") : "—";
         NetValue.Foreground = Theme.TextPrimary;
 
-        BestLabel.Text = I18n.T("ui.last_expected");
-        BestValue.Text = stats.LastExpected > 0 ? stats.LastExpected.ToString("N0") : "—";
-        BestValue.Foreground = Theme.TextPrimary;
+        // 第三格：上局实际价值相对我方三种估值的比例（>1 说明估低了）
+        BestLabel.Text = I18n.T("ui.rate_title");
+        BestValue.Inlines.Clear();
+        void AddRateText(string label, double? ratio)
+        {
+            BestValue.Inlines.Add(new Run
+            {
+                Text = label + " ",
+                FontSize = 10,
+                Foreground = Theme.TextSecondary,
+            });
+            BestValue.Inlines.Add(new Run
+            {
+                Text = ratio is { } r ? "×" + r.ToString("0.00") : "—",
+                FontSize = 12,
+                Foreground = ratio is { } rr && rr >= 1
+                    ? Theme.AccentBrush
+                    : Theme.Brush("#E5484D"),
+            });
+            BestValue.Inlines.Add(new Run { Text = "   ", FontSize = 10 });
+        }
+
+        if (hasLast && stats.LastBoxValue is { } lastBox)
+        {
+            AddRateText(I18n.T("ui.rate_expected"), StatsData.Ratio(lastBox, stats.LastExpected));
+            AddRateText(I18n.T("ui.rate_conservative"), StatsData.Ratio(lastBox, stats.LastConservative));
+            AddRateText(I18n.T("ui.rate_cap"), StatsData.Ratio(lastBox, stats.LastBidCap));
+        }
+        else
+        {
+            BestValue.Inlines.Add(new Run
+            {
+                Text = "—",
+                FontSize = 12,
+                Foreground = Theme.TextSecondary,
+            });
+        }
         ModeHint.Text = I18n.T("ui.mode_now", I18n.T("ui." + ModeKey(stats.Mode)));
 
         CommonName.Text = I18n.T("ui.mode_common");

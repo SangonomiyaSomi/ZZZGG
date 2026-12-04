@@ -64,7 +64,11 @@
     "last_value": "Last box value",
     "last_expected": "Last estimate",
     "confirmed": "{} confirmed",
-    "candidates": "{0} candidates"
+    "candidates": "{0} candidates",
+    "rate_title": "Last value / estimate",
+    "rate_expected": "Exp",
+    "rate_conservative": "Floor",
+    "rate_cap": "Cap"
   },
   "settings": {
     "title": "Settings",

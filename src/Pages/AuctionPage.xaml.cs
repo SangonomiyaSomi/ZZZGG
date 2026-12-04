@@ -321,11 +321,14 @@ public sealed partial class AuctionPage : Page
         // 这一局的账：赚/亏 = 盲盒价值 − 获拍者花费
         long? profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : null;
 
-        // 主界面顶部显示「上一局」的三个数，这里先存下来
-        var expected = (long)Valuation.Advice(scan.Board.Items
+        // 主界面顶部显示「上一局」的盈亏比例（实际价值 ÷ 我方三种估值）
+        var estimates = scan.Board.Items
             .Select(i => Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(i)))
-            .ToList()).Expected;
-        stats.RecordLast(profit ?? 0, boxValue, expected, stats.Mode);
+            .ToList();
+        var advice = Valuation.Advice(estimates);
+        var expected = (long)advice.Expected;
+        stats.RecordLast(
+            profit ?? 0, boxValue, expected, (long)advice.Conservative, (long)advice.BidCap, stats.Mode);
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -449,15 +452,50 @@ public sealed partial class AuctionPage : Page
         var lastValueBlock = MakeStat(
             I18n.T("ui.last_value") + " · " + I18n.T("ui." + MainPage.ModeKey(stats.Mode)),
             boxValue is { } lbv ? lbv.ToString("N0") : "—", Theme.TextPrimary);
-        var lastExpectedBlock = MakeStat(I18n.T("ui.last_expected"),
-            stats.LastExpected > 0 ? stats.LastExpected.ToString("N0") : "—", Theme.TextPrimary);
+        // 第三格换成盈亏比例：实际价值 ÷ 我方三种估值，>1 说明估低了
+        var rateBlock = new StackPanel { Spacing = 2 };
+        rateBlock.Children.Add(new TextBlock
+        {
+            Text = I18n.T("ui.rate_title"),
+            FontSize = 11,
+            Foreground = Theme.Brush("#8A9098"),
+        });
+        var rateRow = new XamlGrid { ColumnSpacing = 10 };
+        for (var i = 0; i < 3; i++)
+            rateRow.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        void AddRate(int column, string label, double? ratio)
+        {
+            var block = new StackPanel { Spacing = 1 };
+            block.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 10,
+                Foreground = Theme.Brush("#8A9098"),
+            });
+            block.Children.Add(new TextBlock
+            {
+                Text = ratio is { } r ? "×" + r.ToString("0.00") : "—",
+                FontSize = 14,
+                FontFamily = new FontFamily("Consolas"),
+                Foreground = Theme.Brush(ratio is { } rr && rr >= 1 ? "#5FD38D" : "#E5484D"),
+            });
+            rateRow.Children.Add(block);
+            XamlGrid.SetColumn(block, column);
+        }
+
+        AddRate(0, I18n.T("ui.rate_expected"), StatsData.Ratio(boxValue, stats.LastExpected));
+        AddRate(1, I18n.T("ui.rate_conservative"), StatsData.Ratio(boxValue, stats.LastConservative));
+        AddRate(2, I18n.T("ui.rate_cap"), StatsData.Ratio(boxValue, stats.LastBidCap));
+        rateBlock.Children.Add(rateRow);
 
         var winRateHost = new StackPanel();
         winRateHost.Children.Add(lastProfitBlock);
         var netHost = new StackPanel();
         netHost.Children.Add(lastValueBlock);
         var bestHost = new StackPanel();
-        bestHost.Children.Add(lastExpectedBlock);
+        bestHost.Children.Add(rateBlock);
         statsRow.Children.Add(winRateHost);
         XamlGrid.SetColumn(winRateHost, 0);
         statsRow.Children.Add(netHost);
