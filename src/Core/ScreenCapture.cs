@@ -26,14 +26,8 @@ public static class ScreenCapture
         }
 
         // 优先按进程抓游戏窗口：只拿到游戏客户区，和显示器布局/窗口大小无关
-        var game = GameCapture.Shared.TryGrab();
-        if (game is not null && !game.Empty())
-        {
-            var bgr = new Mat();
-            Cv2.CvtColor(game, bgr, ColorConversionCodes.BGRA2BGR);
-            game.Dispose();
-            return bgr;
-        }
+        var game = GameCapture.Grab();
+        if (game is not null && !game.Empty()) return game;
 
         var (w, h) = PrimarySize();
         using var bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
