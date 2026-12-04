@@ -44,6 +44,11 @@ public sealed class PlacedItem
     public string? Type { get; set; }
     public double TypeScore { get; set; } = double.MaxValue;
 
+    /// <summary>结算界面里通过图案匹配认出来的具体藏品（局内通常为空）。</summary>
+    public int? ItemId { get; set; }
+    public string? ItemName { get; set; }
+    public double ItemScore { get; set; }
+
     public int AreaCells => SpanCols * SpanRows;
 }
 
