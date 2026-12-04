@@ -897,21 +897,49 @@ public sealed partial class AuctionPage : Page
 
         panel.Children.Add(hint);
 
+        // 自定义按钮区：图鉴 / 导出 / 关闭（ContentDialog 自带的只能放三个且固定顺序）
+        var catalogHere = new Button
+        {
+            Content = I18n.T("ui.catalog_title"),
+            FontSize = 12,
+            Padding = new Thickness(14, 4, 14, 4),
+        };
+        var exportHere = new Button
+        {
+            Content = I18n.T("ui.export"),
+            FontSize = 12,
+            Padding = new Thickness(14, 4, 14, 4),
+        };
+        var closeHere = new Button
+        {
+            Content = I18n.T("ui.close"),
+            FontSize = 12,
+            Padding = new Thickness(14, 4, 14, 4),
+        };
+        var buttonRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+        buttonRow.Children.Add(catalogHere);
+        buttonRow.Children.Add(exportHere);
+        buttonRow.Children.Add(closeHere);
+        panel.Children.Add(buttonRow);
+
         var dialog = new ContentDialog
         {
             Title = I18n.T("ui.settle_done_title"),
             Content = panel,
-            SecondaryButtonText = I18n.T("ui.export"),
-            CloseButtonText = I18n.T("ui.close"),
             XamlRoot = XamlRoot,
             RequestedTheme = ElementTheme.Dark,
         };
 
         // 导出这一局的截图和逐块识别结果，方便离线比对、调算法
         var snapshot = frame?.Clone();
-        dialog.SecondaryButtonClick += (_, args) =>
+        exportHere.Click += (_, _) =>
         {
-            args.Cancel = true;
             try
             {
                 var path = ExportSettlement(scan, snapshot, _settleCorrections);
@@ -924,6 +952,28 @@ public sealed partial class AuctionPage : Page
                 hint.Foreground = Theme.Brush("#E5484D");
             }
         };
+
+        // 打开独立窗口的图鉴，不改动主窗口，弹窗也不会被关掉
+        catalogHere.Click += (_, _) =>
+        {
+            try
+            {
+                var win = new Microsoft.UI.Xaml.Window { Title = I18n.T("ui.catalog_title") };
+                var frameHost = new Frame();
+                frameHost.Navigate(typeof(CatalogPage));
+                win.Content = frameHost;
+                win.AppWindow.Resize(new Windows.Graphics.SizeInt32(1240, 820));
+                if (frameHost.Content is CatalogPage page) page.HostWindow = win;
+                win.Activate();
+            }
+            catch (Exception ex)
+            {
+                hint.Text = ex.Message;
+                hint.Foreground = Theme.Brush("#E5484D");
+            }
+        };
+
+        closeHere.Click += (_, _) => dialog.Hide();
 
         try
         {
