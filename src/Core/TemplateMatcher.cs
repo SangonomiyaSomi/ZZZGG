@@ -67,13 +67,17 @@ public static class TemplateMatcher
             var otherHash = LoadIcon(other.Item)?.Hash ?? "";
             if (!string.IsNullOrEmpty(bestHash) && bestHash == otherHash) continue;
             if (best.Score - other.Score < MinGap)
-                return (null, best.Score, $"{best.Item.Name} / {other.Item.Name}?");
+            {
+                // 玩家实测过：这种「打平」的情况第一名往往是对的，只是分数没拉开。
+                // 只给第一名加问号，别把第二名的名字摆出来误导。
+                return (null, best.Score, $"{best.Item.Name}?");
+            }
             return (best.Item, best.Score, null);
         }
 
         return best.Score >= MinScore
             ? (best.Item, best.Score, null)
-            : (null, best.Score, $"{best.Item.Name} / ?");
+            : (null, best.Score, $"{best.Item.Name}?");
     }
 
     public static List<(Item Item, double Score)> Explain(Mat bgr, Rect cell, IReadOnlyList<Item> candidates)
