@@ -13,6 +13,8 @@
     <Compile Include="..\..\src\Core\*.cs" LinkBase="Core"
              Exclude="..\..\src\Core\ModeDetector.cs" />
     <Compile Include="..\..\src\Services\AppPaths.cs" LinkBase="Services" />
+    <Compile Include="..\..\src\Services\StatsData.cs" LinkBase="Services" />
+    <Compile Include="..\..\src\Services\ProbabilityStore.cs" LinkBase="Services" />
     <PackageReference Include="OpenCvSharp4" Version="4.10.0.20240616" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.10.0.20240616" />
     <PackageReference Include="System.Data.OleDb" Version="9.0.0" />
