@@ -76,7 +76,12 @@
     "enclosed": "不明ブロック {0} 個を推定（{1}）",
     "settle_items": "全 {0} 点 · {1} 点を特定",
     "pick_quality": "クリックでこのマスの品質を手動指定（今回の局のみ）",
-    "clear_quality": "クリア"
+    "clear_quality": "クリア",
+    "filter_summary": "{0} / {1} 点",
+    "known_only": "既知のみ",
+    "unknown_only": "未知のみ",
+    "export": "エクスポート",
+    "exported": "エクスポート先: {0}"
   },
   "settings": {
     "title": "設定",

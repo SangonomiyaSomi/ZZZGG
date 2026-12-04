@@ -86,9 +86,21 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Margin="8,6,8,4">
+
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="8,6,8,0">
+                            <ComboBox x:Name="FQuality" Width="78" FontSize="11"
+                                      SelectionChanged="OnFilterChanged"/>
+                            <ComboBox x:Name="FOutline" Width="86" FontSize="11"
+                                      SelectionChanged="OnFilterChanged"/>
+                            <ComboBox x:Name="FKnown" Width="86" FontSize="11"
+                                      SelectionChanged="OnFilterChanged"/>
+                        </StackPanel>
+
+                        <Grid Grid.Row="1" Margin="8,6,8,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="52"/>
                                 <ColumnDefinition Width="44"/>
@@ -106,9 +118,20 @@
                             <TextBlock Grid.Column="5" x:Name="ColExpected" FontSize="10" Foreground="#7A8088"
                                        TextAlignment="Right"/>
                         </Grid>
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                             <ItemsControl x:Name="ItemList"/>
                         </ScrollViewer>
+
+                        <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="#2A2E36" Padding="8,5">
+                            <Grid>
+                                <TextBlock x:Name="FilterSummary" FontSize="11" Foreground="#8A9098"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock x:Name="FilterSum" FontSize="13" FontFamily="Consolas"
+                                           Foreground="#5FD38D" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </Border>
             </Grid>

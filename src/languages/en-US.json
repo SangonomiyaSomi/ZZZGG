@@ -76,7 +76,12 @@
     "enclosed": "inferred {0} hidden block(s): {1}",
     "settle_items": "{0} items · {1} identified",
     "pick_quality": "Tap to set this cell quality manually (this round only)",
-    "clear_quality": "Clear"
+    "clear_quality": "Clear",
+    "filter_summary": "{0} / {1} items",
+    "known_only": "Known only",
+    "unknown_only": "Unknown only",
+    "export": "Export",
+    "exported": "Exported to {0}"
   },
   "settings": {
     "title": "Settings",
