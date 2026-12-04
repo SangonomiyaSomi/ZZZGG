@@ -81,7 +81,12 @@
     "known_only": "只看已知",
     "unknown_only": "只看未知",
     "export": "导出",
-    "exported": "已导出到 {0}"
+    "exported": "已导出到 {0}",
+    "save": "保存",
+    "fix_name_hint": "改对了就填在这里",
+    "fix_name_tip": "点笔修改这一件",
+    "no_candidates": "这个轮廓+品质下没有藏品",
+    "fix_name": "改"
   },
   "settings": {
     "title": "设置",

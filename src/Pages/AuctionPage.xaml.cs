@@ -48,6 +48,8 @@ public sealed partial class AuctionPage : Page
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
     private readonly HashSet<string> _knownCells = new();
     private readonly Dictionary<string, string> _qualityOverrides = new();
+    // 结算弹窗里玩家手动改对的藏品名（本局有效，导出时带上）
+    private readonly Dictionary<string, string> _settleCorrections = new();
     private string _filterQuality = "";
     private string _filterOutline = "";
     private string _filterKnown = "";
@@ -459,12 +461,13 @@ public sealed partial class AuctionPage : Page
         _knownCells.Clear();
         _cellValues.Clear();
         _qualityOverrides.Clear();
+        _settleCorrections.Clear();
     }
 
     /// <summary>
     /// 把这一局的截图和逐块识别结果写进 data\exports\，方便离线比对调算法。
     /// </summary>
-    private static string ExportSettlement(ScanResult scan, Mat? snapshot)
+    private static string ExportSettlement(ScanResult scan, Mat? snapshot, IReadOnlyDictionary<string, string> corrections)
     {
         var dir = Path.Combine(AppPaths.DataDir, "exports");
         Directory.CreateDirectory(dir);
@@ -501,6 +504,7 @@ public sealed partial class AuctionPage : Page
                 itemId = i.ItemId,
                 itemName = i.ItemName,
                 score = Math.Round(i.ItemScore, 4),
+                correctedName = corrections.TryGetValue($"c{i.Col}r{i.Row}", out var fix) ? fix : null,
                 bbox = new { x = i.Bbox.X, y = i.Bbox.Y, w = i.Bbox.W, h = i.Bbox.H },
             }).ToList(),
         };
@@ -687,6 +691,42 @@ public sealed partial class AuctionPage : Page
 
         // 这一局箱子里的每一件（认得出来的显示名字，认不出的标灰）
         var found = boardItems.Count(i => i.ItemId is not null);
+        // 行内修正：点 ✎ 后在下方的输入框里改名字
+        string? pendingKey = null;
+        PlacedItem? pendingItem = null;
+        var rowTexts = new Dictionary<string, TextBlock>();
+        var editBox = new TextBox
+        {
+            FontSize = 12,
+            Width = 190,
+            PlaceholderText = I18n.T("ui.fix_name_hint"),
+        };
+        var saveEdit = new Button { Content = I18n.T("ui.save"), FontSize = 11, MinWidth = 0 };
+        var cancelEdit = new Button { Content = I18n.T("ui.cancel"), FontSize = 11, MinWidth = 0 };
+        var catalogButton = new Button { Content = I18n.T("ui.catalog_title"), FontSize = 11, MinWidth = 0 };
+        var correctionRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        correctionRow.Children.Add(editBox);
+        correctionRow.Children.Add(saveEdit);
+        correctionRow.Children.Add(cancelEdit);
+        correctionRow.Children.Add(catalogButton);
+
+        // 点「图鉴」展开这一格（同品质同轮廓）的全部候选，照着点就能填对名字
+        var candidateList = new StackPanel { Spacing = 1 };
+        var candidateScroll = new ScrollViewer
+        {
+            MaxHeight = 150,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = candidateList,
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+
         var listPanel = new StackPanel { Spacing = 2 };
         foreach (var item in boardItems.OrderBy(i => i.Row).ThenBy(i => i.Col))
         {
@@ -695,6 +735,7 @@ public sealed partial class AuctionPage : Page
                 : null;
 
             var row = new XamlGrid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition
             {
@@ -733,6 +774,43 @@ public sealed partial class AuctionPage : Page
             XamlGrid.SetColumn(valueText, 2);
             row.Children.Add(valueText);
 
+            var cellKey = $"c{item.Col}r{item.Row}";
+            rowTexts[cellKey] = nameText;
+            if (_settleCorrections.TryGetValue(cellKey, out var alreadyFixed))
+            {
+                nameText.Text = $"{item.SpanCols}×{item.SpanRows}  {alreadyFixed}";
+                nameText.Foreground = Theme.AccentBrush;
+            }
+
+            var editButton = new Button
+            {
+                Content = I18n.T("ui.fix_name"), 
+                FontSize = 11,
+                Padding = new Thickness(5, 0, 5, 0),
+                MinWidth = 0,
+                MinHeight = 0,
+                Height = 18,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = Theme.Brush("#252A32"),
+                Foreground = Theme.TextSecondary,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+            };
+            editButton.Click += (_, _) =>
+            {
+                pendingKey = cellKey;
+                pendingItem = item;
+                editBox.Text = _settleCorrections.TryGetValue(cellKey, out var fixedName)
+                    ? fixedName
+                    : (item.ItemName ?? "");
+                correctionRow.Visibility = Visibility.Visible;
+                candidateScroll.Visibility = Visibility.Collapsed;
+                editBox.Focus(FocusState.Programmatic);
+                editBox.SelectAll();
+            };
+            XamlGrid.SetColumn(editButton, 3);
+            row.Children.Add(editButton);
+
             listPanel.Children.Add(row);
         }
 
@@ -749,6 +827,73 @@ public sealed partial class AuctionPage : Page
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = listPanel,
         });
+
+        saveEdit.Click += (_, _) =>
+        {
+            if (pendingKey is null) return;
+            var name = editBox.Text.Trim();
+            if (name.Length == 0) return;
+            _settleCorrections[pendingKey] = name;
+            if (rowTexts.TryGetValue(pendingKey, out var text))
+            {
+                var head = text.Text.Split("  ")[0];
+                text.Text = $"{head}  {name}";
+                text.Foreground = Theme.AccentBrush;
+            }
+            correctionRow.Visibility = Visibility.Collapsed;
+            pendingKey = null;
+        };
+        cancelEdit.Click += (_, _) =>
+        {
+            correctionRow.Visibility = Visibility.Collapsed;
+            pendingKey = null;
+        };
+        catalogButton.Click += (_, _) =>
+        {
+            if (pendingItem is null) return;
+            candidateList.Children.Clear();
+            var quality = pendingItem.Quality;
+            var same = _pool
+                .Where(p => (quality is null || p.Quality == quality)
+                            && p.Width == pendingItem.SpanCols
+                            && p.Height == pendingItem.SpanRows)
+                .OrderBy(p => p.Value)
+                .ToList();
+            if (same.Count == 0)
+            {
+                candidateList.Children.Add(new TextBlock
+                {
+                    Text = I18n.T("ui.no_candidates"),
+                    FontSize = 11,
+                    Foreground = Theme.TextSecondary,
+                });
+            }
+            foreach (var cand in same)
+            {
+                var pick = new Button
+                {
+                    Content = $"{cand.Name}   {cand.Value:N0}",
+                    FontSize = 11,
+                    MinHeight = 0,
+                    Padding = new Thickness(8, 2, 8, 2),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Background = Theme.Brush("#1B1F26"),
+                    Foreground = Theme.TextPrimary,
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(3),
+                };
+                pick.Click += (_, _) =>
+                {
+                    editBox.Text = cand.Name;
+                    candidateScroll.Visibility = Visibility.Collapsed;
+                };
+                candidateList.Children.Add(pick);
+            }
+            candidateScroll.Visibility = Visibility.Visible;
+        };
+        panel.Children.Add(correctionRow);
+        panel.Children.Add(candidateScroll);
 
         panel.Children.Add(hint);
 
@@ -769,7 +914,7 @@ public sealed partial class AuctionPage : Page
             args.Cancel = true;
             try
             {
-                var path = ExportSettlement(scan, snapshot);
+                var path = ExportSettlement(scan, snapshot, _settleCorrections);
                 hint.Text = I18n.T("ui.exported", path);
                 hint.Foreground = Theme.AccentBrush;
             }

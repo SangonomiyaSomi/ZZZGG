@@ -81,7 +81,12 @@
     "known_only": "既知のみ",
     "unknown_only": "未知のみ",
     "export": "エクスポート",
-    "exported": "エクスポート先: {0}"
+    "exported": "エクスポート先: {0}",
+    "save": "保存",
+    "fix_name_hint": "正しい名前を入力",
+    "fix_name_tip": "鉛筆で修正",
+    "no_candidates": "この輪郭＋品質に該当なし",
+    "fix_name": "修正"
   },
   "settings": {
     "title": "設定",
