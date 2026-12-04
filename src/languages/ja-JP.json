@@ -60,7 +60,7 @@
     "cancel": "キャンセル",
     "profit": "損益",
     "winner_cost": "落札額",
-    "last_profit": "前回の損益",
+    "last_profit": "前回落札者の損益",
     "last_value": "前回のコレクション価値",
     "last_expected": "前回の推定値"
   },
