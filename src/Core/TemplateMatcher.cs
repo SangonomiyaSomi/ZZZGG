@@ -79,7 +79,13 @@ public static class TemplateMatcher
     public static List<(Item Item, double Score)> Explain(Mat bgr, Rect cell, IReadOnlyList<Item> candidates)
     {
         var output = new List<(Item, double)>();
-        if (!TryCellPatch(bgr, cell, out var patch)) return output;
+        if (!TryCellPatch(bgr, cell, out var patch, loose: false))
+        {
+            // 内缩太多导致抠不到图案时，放开一点再来一次
+            TryCellPatch(bgr, cell, out patch, loose: true);
+        }
+
+        if (patch is null) return output;
 
         using var _patch = patch;
         foreach (var item in candidates)
@@ -110,11 +116,11 @@ public static class TemplateMatcher
     /// 把格子里的图案抠出来：先找出底色（高饱和像素的众数色相），
     /// 再把「色相差很大」或「饱和度很低」的像素当图案，取外接框缩放到 64×64。
     /// </summary>
-    private static bool TryCellPatch(Mat bgr, Rect cell, out Mat patch)
+    private static bool TryCellPatch(Mat bgr, Rect cell, out Mat patch, bool loose = false)
     {
         patch = null!;
 
-        var pad = Math.Max(2, Math.Min(cell.Width, cell.Height) / 14);
+        var pad = loose ? 2 : Math.Max(2, Math.Min(cell.Width, cell.Height) / 14);
         var x = cell.X + pad;
         var y = cell.Y + pad;
         var w = cell.Width - pad * 2;
