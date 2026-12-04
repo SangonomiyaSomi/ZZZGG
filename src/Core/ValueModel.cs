@@ -42,24 +42,30 @@ public static class ValueModel
     public static Dictionary<string, double> Solve(
         IReadOnlyList<Item> pool,
         IReadOnlyList<RoundObservation> rounds,
+        string? modeId = null,
         double priorStrength = 20.0)
     {
         var prior = Prior(pool);
-        if (rounds.Count == 0) return prior;
+
+        // 三个场次的藏品池完全不同（低级场几乎没 S/Z），必须分开解
+        var used = modeId is null
+            ? rounds
+            : rounds.Where(r => string.Equals(r.Mode, modeId, StringComparison.Ordinal)).ToList();
+        if (used.Count == 0) return prior;
 
         var n = Qualities.Length;
         var matrix = new double[n, n];
         var vector = new double[n];
 
         // 岭回归的正规方程：(NᵀN + λI) p = NᵀV + λ·先验
-        var lambda = Math.Max(0.1, priorStrength / Math.Max(1, rounds.Count));
+        var lambda = Math.Max(0.1, priorStrength / Math.Max(1, used.Count));
         for (var i = 0; i < n; i++)
         {
             matrix[i, i] += lambda;
             vector[i] += lambda * prior[Qualities[i]];
         }
 
-        foreach (var round in rounds)
+        foreach (var round in used)
         {
             if (round.TotalValue <= 0) continue;
             var counts = Qualities
@@ -95,10 +101,10 @@ public static class ValueModel
     }
 
     /// <summary>每品质的缩放系数：蒙特卡洛抽样时把池子里的价值按它拉伸/压缩。</summary>
-    public static Dictionary<string, double> Scales(IReadOnlyList<Item> pool)
+    public static Dictionary<string, double> Scales(IReadOnlyList<Item> pool, string? modeId = null)
     {
         var prior = Prior(pool);
-        var model = Solve(pool, StatsDataRounds());
+        var model = Solve(pool, StatsDataRounds(), modeId);
         return Qualities.ToDictionary(
             q => q,
             q => prior[q] > 0 && model.TryGetValue(q, out var learned) ? learned / prior[q] : 1.0);
