@@ -25,11 +25,10 @@
                     Background="Transparent" Foreground="#E5484D" FontSize="14"
                     Content="&#x21A9;" Click="OnBackClick"/>
 
-            <TextBlock Grid.Column="1" x:Name="RoundText" FontSize="12" Foreground="#C9CDD2"
-                       VerticalAlignment="Center" Margin="10,0,0,0"/>
-
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
                         VerticalAlignment="Center">
+                <TextBlock x:Name="RoundText" FontSize="12" Foreground="#C9CDD2"
+                           VerticalAlignment="Center" Margin="0,0,6,0"/>
                 <Border Background="#1F2228" CornerRadius="8" Padding="10,3" BorderThickness="1" BorderBrush="#2E323A">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock x:Name="RefLabel" FontSize="11" Foreground="#8A9098" VerticalAlignment="Center"/>
