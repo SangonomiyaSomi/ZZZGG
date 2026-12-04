@@ -1,4 +1,5 @@
 using System;
+using DukeApp.Core;
 using DukeApp.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -46,6 +47,8 @@ public sealed partial class SettingsPage : Page
         ResetRateButton.Content = I18n.T("settings.reset_rate");
         LearnLabel.Text = I18n.T("settings.learn_info_label");
         LearnInfo.Text = BuildLearnInfo();
+        GameCapture.Shared.TryStart();
+        CaptureInfo.Text = I18n.T("settings.capture_value", GameCapture.Shared.Status);
         NoteLabel.Text = I18n.T("settings.note");
         AuthorLabel.Text = I18n.T("settings.author");
         DisclaimerLabel.Text = I18n.T("settings.disclaimer");
