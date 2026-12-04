@@ -96,7 +96,9 @@
     "reset_rate_confirm": "The win-rate counters for all three estimates will be cleared. Last round data is kept. Reset?",
     "reset_rate_done": "Win-rate counters cleared",
     "learn_info_label": "Learning progress",
-    "learn_info": "Common {0} · Nouveau {1} · Tycoon {2} rounds · {3} value samples"
+    "learn_info": "Common {0} · Nouveau {1} · Tycoon {2} rounds · {3} value samples",
+    "capture": "Capture",
+    "capture_value": "Game window {0}"
   },
   "text": {
     "note_text": "Making an honest living is boring, isn't it? Come with me and become the ZZZ \"Gambling God\".",

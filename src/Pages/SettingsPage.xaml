@@ -109,6 +109,7 @@
                 <StackPanel Spacing="4">
                     <TextBlock x:Name="LearnLabel" FontSize="12" Foreground="#A8AEB6"/>
                     <TextBlock x:Name="LearnInfo" FontSize="11" Foreground="#7A8088" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="CaptureInfo" FontSize="11" Foreground="#7A8088" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <Border Height="1" Background="#2A2E36"/>
