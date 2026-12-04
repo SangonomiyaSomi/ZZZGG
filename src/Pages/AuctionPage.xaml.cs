@@ -41,6 +41,7 @@ public sealed partial class AuctionPage : Page
     private CancellationTokenSource? _cts;
     private string _signature = "";
     private ScanResult? _lastScan;
+    private TableEstimator.Result? _lastTable;
 
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
     private readonly HashSet<string> _knownCells = new();
@@ -74,6 +75,22 @@ public sealed partial class AuctionPage : Page
         if (_loaded) return;
         _loaded = true;
         RefreshLabels();
+
+        // 调试用：DUKE_TABLE_HINT="C:74,B:32,S:7" 预先填上表格占格
+        var preset = Environment.GetEnvironmentVariable("DUKE_TABLE_HINT");
+        if (!string.IsNullOrEmpty(preset))
+        {
+            foreach (var part in preset.Split(','))
+            {
+                var bits = part.Split(':');
+                if (bits.Length != 2) continue;
+                var row = _rarityRows.FirstOrDefault(r => r.Key == bits[0].Trim());
+                if (row is null || !int.TryParse(bits[1].Trim(), out var cells)) continue;
+                row.Cells = cells;
+                row.CellsManual = true;
+            }
+        }
+
         StartPolling();
     }
 
@@ -581,9 +598,11 @@ public sealed partial class AuctionPage : Page
 
         var tableValue = _rarityRows.Sum(r => r.Value);
         _lastScan = scan;
-        UpdateExpected(scan, expected, tableValue);
-        LowValue.Text = conservative.ToString("N0");
-        CapValue.Text = cap.ToString("N0");
+        var (finalExpected, finalConservative, finalCap) =
+            UpdateExpected(scan, expected, tableValue, conservative, cap);
+        LowValue.Text = finalConservative.ToString("N0");
+        CapValue.Text = finalCap.ToString("N0");
+        ExpectedValue.Text = finalExpected.ToString("N0");
         RefValue.Text = valuation is { } range
             ? $"{range.Low:N0} ~ {range.High:N0}"
             : "—";
@@ -591,6 +610,14 @@ public sealed partial class AuctionPage : Page
         StatusText.Text = I18n.T("ui.recognized", scan.Board.Items.Count)
             + (typed > 0 ? $" · {I18n.T("ui.type_recognized", typed)}" : "")
             + (scan.KnownCount > 0 ? $" · {I18n.T("ui.confirmed", scan.KnownCount)}" : "")
+            + (_lastTable?.EnclosedRegions
+                    .Where(r => r.Cells <= 12 && r.Width <= 4 && r.Height <= 4)
+                    .ToList() is { Count: > 0 } regions
+                ? " · " + I18n.T(
+                    "ui.enclosed",
+                    regions.Count,
+                    string.Join(" ", regions.Take(3).Select(r => $"{r.Quality}{r.Width}×{r.Height}")))
+                : "")
             + (tableValue > 0 ? " · " + I18n.T("ui.weighted_hint") : " · " + I18n.T("ui.uniform_hint"));
 
         RenderItems(scan);
@@ -598,7 +625,8 @@ public sealed partial class AuctionPage : Page
     }
 
     /// <summary>整箱期望：勾了「已知」并填了价格的格子用真实价，其余用识别出来的期望。</summary>
-    private void UpdateExpected(ScanResult scan, double fallback, double tableValue)
+    private (double Final, double Conservative, double Cap) UpdateExpected(
+        ScanResult scan, double fallback, double tableValue, double conservative, double cap)
     {
         double sum = 0;
         for (var i = 0; i < scan.Board.Items.Count && i < scan.Estimates.Count; i++)
@@ -612,7 +640,35 @@ public sealed partial class AuctionPage : Page
 
         var baseValue = sum > 0 ? sum : fallback;
         var final = tableValue > 0 ? Math.Max(baseValue, tableValue) : baseValue;
+
+        // 表格里填了占格/价值，就把「没揭示的格子里还藏着多少高级藏品」也估进来
+        var hints = _rarityRows
+            .Where(r => r.Cells is > 0 || r.Value is > 0)
+            .Select(r => new TableHint
+            {
+                Key = r.Key,
+                Items = r.Items,
+                Value = r.Value,
+                Cells = r.Cells,
+            })
+            .ToList();
+
+        var estimate = TableEstimator.Evaluate(
+            scan.Board, _pool.ToList(), hints, StatsData.Current.Mode);
+        _lastTable = estimate;
+
+        // 表格给了约束、或者存在被围住的未知块，才用推断结果覆盖
+        if (estimate.Expected - estimate.RevealedValue > 1)
+        {
+            // 手填价与估算的差额，直接补到推断结果上
+            var delta = sum - estimate.RevealedValue;
+            final = estimate.Expected + delta;
+            conservative = estimate.Conservative + delta;
+            cap = final * 0.8;
+        }
+
         ExpectedValue.Text = final.ToString("N0");
+        return (final, conservative, cap);
     }
 
     private void RenderItems(ScanResult scan)
@@ -771,7 +827,12 @@ public sealed partial class AuctionPage : Page
         RenderItems(scan);
         var estimates = scan.Estimates;
         var tableValue = _rarityRows.Sum(r => r.Value);
-        UpdateExpected(scan, estimates.Sum(e => e.Expected), tableValue);
+        var (expected, conservative, cap) = UpdateExpected(
+            scan, estimates.Sum(e => e.Expected), tableValue,
+            Valuation.Advice(estimates).Conservative, Valuation.Advice(estimates).BidCap);
+        LowValue.Text = conservative.ToString("N0");
+        CapValue.Text = cap.ToString("N0");
+        ExpectedValue.Text = expected.ToString("N0");
     }
 
     /// <summary>点一下期望价值就地改数字（只有勾了「已知」的格子能点）。</summary>

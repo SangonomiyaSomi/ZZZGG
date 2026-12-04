@@ -72,7 +72,8 @@
     "known_short": "Known",
     "known_hint": "Tick Known, then tap the expected value to enter its real price",
     "rate_tooltip": "Won {0} of {1} rounds",
-    "rate_tooltip_empty": "No rounds yet"
+    "rate_tooltip_empty": "No rounds yet",
+    "enclosed": "inferred {0} hidden block(s): {1}"
   },
   "settings": {
     "title": "Settings",

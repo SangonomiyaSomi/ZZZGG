@@ -72,7 +72,8 @@
     "known_short": "既知",
     "known_hint": "「既知」にチェックすると期待価格を実価格に直せます",
     "rate_tooltip": "{1} 局中 {0} 局的中",
-    "rate_tooltip_empty": "記録なし"
+    "rate_tooltip_empty": "記録なし",
+    "enclosed": "不明ブロック {0} 個を推定（{1}）"
   },
   "settings": {
     "title": "設定",
