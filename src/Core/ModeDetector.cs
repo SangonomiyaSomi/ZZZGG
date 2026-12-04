@@ -25,10 +25,11 @@ public static class ModeDetector
     private const double Y1 = 0.660;
 
     /// <summary>
-    /// 选中卡片实测 1.8 万像素左右，没选中的 &lt; 30。
-    /// 结算界面右侧阵列也会沾到几千万级以下的黄绿，实测 6000~8500，所以门槛提到 12000。
+    /// 选中卡片的黄绿描边占卡片区域的比例。4K（2730 宽）下实测 18238 / 390616 ≈ 4.7%，
+    /// 1080p（1920 宽）下面积缩到 1/2，像素数只剩约 9000 —— 所以门槛必须按比例算，
+    /// 用绝对像素数会在小窗口下永远认不出来。
     /// </summary>
-    private const int MinScore = 12000;
+    private const double MinYellowRatio = 0.02;
 
     /// <summary>
     /// 卡片本身是浅灰色，真实场次界面三块区域都在 0.27 左右；
@@ -59,6 +60,7 @@ public static class ModeDetector
         string? best = null;
         var bestScore = 0;
         var secondScore = 0;
+        var bestCells = 1;
 
         foreach (var (id, x0Ratio, x1Ratio) in Cards)
         {
@@ -89,6 +91,7 @@ public static class ModeDetector
             {
                 secondScore = bestScore;
                 bestScore = yellow;
+                bestCells = cells;
                 best = id;
             }
             else if (yellow > secondScore)
@@ -97,7 +100,7 @@ public static class ModeDetector
             }
         }
 
-        if (bestScore < MinScore) return null;
+        if ((double)bestScore / bestCells < MinYellowRatio) return null;
         if (bestScore < secondScore * DominanceRatio) return null;
 
         return best;
