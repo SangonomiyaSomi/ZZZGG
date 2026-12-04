@@ -119,7 +119,7 @@ public static class TileAnalyzer
             var xMax = loose ? 0.95 : 0.66;
             if (!(0.10 <= cx / w && cx / w <= xMax && 0.10 <= cy / h && cy / h <= 0.96)) continue;
 
-            var (col, row, sc, sr) = Locate(grid, cx, cy, cw, ch);
+            var (col, row, sc, sr) = Locate(grid, x, y, cw, ch);
             if (col < 0 || row < 0 || col + sc > grid.Cols || row + sr > grid.Rows) continue;
             if (BlockOccupied(result, col, row, sc, sr)) continue;
 
@@ -127,10 +127,12 @@ public static class TileAnalyzer
             // 所以只在「高饱和像素」里取色相众数。
             var mh = DominantHue(hue, sat, w, h, x, y, cw, ch);
             var quality = MatchQuality(mh, hues);
+            // 边界吸附到格线：模板匹配要的是精确的格子范围，不是连通域的外接框
+            var aligned = AlignedBox(grid, col, row, sc, sr);
             var item = new PlacedItem
             {
                 Col = col, Row = row, SpanCols = sc, SpanRows = sr,
-                Quality = quality, Hue = mh, Bbox = (x, y, cw, ch),
+                Quality = quality, Hue = mh, Bbox = aligned,
             };
             MarkCells(result, col, row, sc, sr, 1);
             result.Items.Add(item);
@@ -173,7 +175,7 @@ public static class TileAnalyzer
             double cx = x + cw / 2.0, cy = y + ch / 2.0;
             if (!(0.10 <= cx / w && cx / w <= 0.66 && 0.10 <= cy / h && cy / h <= 0.96)) continue;
 
-            var (col, row, sc, sr) = Locate(grid, cx, cy, cw, ch);
+            var (col, row, sc, sr) = Locate(grid, x, y, cw, ch);
             if (col < 0 || row < 0 || col + sc > grid.Cols || row + sr > grid.Rows) continue;
             if (BlockOccupied(result, col, row, sc, sr)) continue;
 
@@ -188,13 +190,26 @@ public static class TileAnalyzer
     }
 
     private static (int Col, int Row, int SpanCols, int SpanRows) Locate(
-        Grid grid, double cx, double cy, int cw, int ch)
+        Grid grid, int x, int y, int cw, int ch)
     {
-        var sc = Math.Max(1, (int)Math.Round((cw + 4) / grid.PitchX));
-        var sr = Math.Max(1, (int)Math.Round((ch + 4) / grid.PitchY));
-        var col = (int)Math.Round((cx - grid.X0) / grid.PitchX - sc / 2.0);
-        var row = (int)Math.Round((cy - grid.Y0) / grid.PitchY - sr / 2.0);
-        return (col, row, sc, sr);
+        // 四条边各自吸附到最近的格线：连通域受抗锯齿影响会外扩 1~3px，
+        // 直接除 pitch 取整偶尔会多算一格，按边算再取差就稳了。
+        var c0 = (int)Math.Round((x - grid.X0) / grid.PitchX);
+        var c1 = (int)Math.Round((x + cw - grid.X0) / grid.PitchX);
+        var r0 = (int)Math.Round((y - grid.Y0) / grid.PitchY);
+        var r1 = (int)Math.Round((y + ch - grid.Y0) / grid.PitchY);
+
+        var sc = Math.Max(1, c1 - c0);
+        var sr = Math.Max(1, r1 - r0);
+        return (c0, r0, sc, sr);
+    }
+
+    private static (int X, int Y, int W, int H) AlignedBox(Grid grid, int col, int row, int sc, int sr)
+    {
+        var (x1, y1, _, _) = grid.CellBox(col, row);
+        var (_, _, x2, y2) = grid.CellBox(col + sc - 1, row + sr - 1);
+        if (x2 <= x1 || y2 <= y1) return (x1, y1, Math.Max(1, x2 - x1), Math.Max(1, y2 - y1));
+        return (x1, y1, x2 - x1, y2 - y1);
     }
 
     private static bool BlockOccupied(BoardResult result, int col, int row, int sc, int sr)
