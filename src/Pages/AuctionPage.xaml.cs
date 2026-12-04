@@ -638,7 +638,7 @@ public sealed partial class AuctionPage : Page
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(74) });
 
             var pos = new TextBlock
@@ -697,24 +697,41 @@ public sealed partial class AuctionPage : Page
             // 勾上「已知」之后这格的期望价值可以自己填
             var cellKey = $"c{item.Col}r{item.Row}";
             var marked = _knownCells.Contains(cellKey);
-            var check = new CheckBox
+            // 用自绘小方块代替 CheckBox：内置控件在窄列里会被压成一条线
+            var tick = new TextBlock
             {
-                IsChecked = marked,
-                MinWidth = 0,
-                Width = 18,
-                Height = 18,
-                Padding = new Thickness(0),
+                Text = "✓",
+                FontSize = 11,
+                Foreground = Theme.Brush("#10131A"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = marked ? Visibility.Visible : Visibility.Collapsed,
+            };
+            var check = new Border
+            {
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Theme.Brush("#5A616B"),
+                Background = marked ? Theme.AccentBrush : Theme.Brush("#00000000"),
+                Child = tick,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
             };
-            check.Checked += (_, _) =>
+            check.Tapped += (_, _) =>
             {
-                _knownCells.Add(cellKey);
-                RefreshKnown(scan);
-            };
-            check.Unchecked += (_, _) =>
-            {
-                _knownCells.Remove(cellKey);
+                if (_knownCells.Remove(cellKey))
+                {
+                    tick.Visibility = Visibility.Collapsed;
+                    check.Background = Theme.Brush("#00000000");
+                }
+                else
+                {
+                    _knownCells.Add(cellKey);
+                    tick.Visibility = Visibility.Visible;
+                    check.Background = Theme.AccentBrush;
+                }
                 RefreshKnown(scan);
             };
 

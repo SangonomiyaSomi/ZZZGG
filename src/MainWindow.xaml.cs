@@ -13,13 +13,9 @@ namespace DukeApp;
 
 public sealed partial class MainWindow : Window
 {
-    private static readonly (string Id, int Width, int Height)[] Sizes =
-    {
-        ("main", 920, 772),
-        ("auction", 1010, 790),
-        ("settings", 760, 800),
-        ("catalog", 1240, 820),
-    };
+    // 所有页面统一一个窗口尺寸：切页时不再缩放，免得看着跳
+    private const int WindowWidth = 1010;
+    private const int WindowHeight = 790;
 
     public MainWindow()
     {
@@ -43,6 +39,7 @@ public sealed partial class MainWindow : Window
             presenter.IsAlwaysOnTop = AppSettings.Current.AlwaysOnTop;
             presenter.SetBorderAndTitleBar(true, true);
         }
+        AppWindow.Resize(new SizeInt32(WindowWidth, WindowHeight));
         ApplyColors();
     }
 
@@ -66,8 +63,6 @@ public sealed partial class MainWindow : Window
 
     public void NavigateTo(string page)
     {
-        var size = Array.Find(Sizes, s => s.Id == page);
-        if (size.Id is null) size = Sizes[0];
         CurrentPage = page;
 
         switch (page)
@@ -86,7 +81,6 @@ public sealed partial class MainWindow : Window
                 break;
         }
 
-        AppWindow.Resize(new SizeInt32(size.Width, size.Height));
         ApplyColors();
         Activate();
     }
