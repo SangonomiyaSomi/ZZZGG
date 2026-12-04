@@ -74,7 +74,9 @@
     "rate_tooltip": "赢 {0} 局 / 共 {1} 局",
     "rate_tooltip_empty": "还没有记录",
     "enclosed": "推断 {0} 块未知（{1}）",
-    "settle_items": "共 {0} 件 · 认出 {1} 件"
+    "settle_items": "共 {0} 件 · 认出 {1} 件",
+    "pick_quality": "点这个色块，手动指定这一格的品质（本局有效）",
+    "clear_quality": "清除"
   },
   "settings": {
     "title": "设置",

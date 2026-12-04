@@ -47,6 +47,7 @@ public sealed partial class AuctionPage : Page
 
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
     private readonly HashSet<string> _knownCells = new();
+    private readonly Dictionary<string, string> _qualityOverrides = new();
     private readonly Dictionary<string, long> _cellValues = new();
     private string _settleSignature = "";
     private bool _settleLearned;
@@ -415,6 +416,9 @@ public sealed partial class AuctionPage : Page
             row.ValueManual = false;
             row.CellsManual = false;
         }
+        _knownCells.Clear();
+        _cellValues.Clear();
+        _qualityOverrides.Clear();
     }
 
     /// <summary>结算学完弹个小窗，顺便把游戏给的真实盲盒价值和我们的估值摆在一起对比。</summary>
@@ -864,6 +868,15 @@ public sealed partial class AuctionPage : Page
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
+            // 品质未知但轮廓已知的格子，允许玩家手动指定品质并固定下来
+            if (item.Quality is null)
+            {
+                ToolTipService.SetToolTip(badge, I18n.T("ui.pick_quality"));
+                var anchor = badge;
+                var target = item;
+                badge.Tapped += (_, _) => PickQuality(target, scan, anchor);
+            }
+
             // 候选收敛到一件时，这格其实已经确定了：显示它的名字，价格用真实价
             var known = row.Estimate.Only;
             var candidates = row.Estimate.Candidates.Count;
@@ -954,6 +967,61 @@ public sealed partial class AuctionPage : Page
     }
 
     private void RefreshKnown(ScanResult scan)
+    {
+        ApplyQualityOverrides(scan);
+        RefreshKnownCore(scan);
+    }
+
+    /// <summary>把玩家指定的品质套回去，并重算这几格的估值。</summary>
+    private void ApplyQualityOverrides(ScanResult scan)
+    {
+        if (_qualityOverrides.Count == 0) return;
+        var pool = _pool.ToList();
+        for (var i = 0; i < scan.Board.Items.Count; i++)
+        {
+            var item = scan.Board.Items[i];
+            if (!_qualityOverrides.TryGetValue($"c{item.Col}r{item.Row}", out var quality)) continue;
+            if (item.Quality == quality) continue;
+            item.Quality = quality;
+            if (i < scan.Estimates.Count)
+            {
+                scan.Estimates[i] = Valuation.EstimateFor(pool, Scanner.ToObservation(item), _valueScale);
+            }
+        }
+    }
+
+    /// <summary>点品质色块，选一个品质固定下来。</summary>
+    private void PickQuality(PlacedItem item, ScanResult scan, FrameworkElement anchor)
+    {
+        var key = $"c{item.Col}r{item.Row}";
+        var flyout = new MenuFlyout();
+
+        foreach (var quality in new[] { "C", "B", "A", "S", "Z" })
+        {
+            var choice = new MenuFlyoutItem { Text = quality };
+            choice.Click += (_, _) =>
+            {
+                _qualityOverrides[key] = quality;
+                RefreshKnown(scan);
+            };
+            flyout.Items.Add(choice);
+        }
+
+        if (_qualityOverrides.ContainsKey(key))
+        {
+            var clear = new MenuFlyoutItem { Text = I18n.T("ui.clear_quality") };
+            clear.Click += (_, _) =>
+            {
+                _qualityOverrides.Remove(key);
+                RefreshKnown(scan);
+            };
+            flyout.Items.Add(clear);
+        }
+
+        flyout.ShowAt(anchor);
+    }
+
+    private void RefreshKnownCore(ScanResult scan)
     {
         RenderItems(scan);
         var estimates = scan.Estimates;

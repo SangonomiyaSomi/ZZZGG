@@ -74,7 +74,9 @@
     "rate_tooltip": "Won {0} of {1} rounds",
     "rate_tooltip_empty": "No rounds yet",
     "enclosed": "inferred {0} hidden block(s): {1}",
-    "settle_items": "{0} items · {1} identified"
+    "settle_items": "{0} items · {1} identified",
+    "pick_quality": "Tap to set this cell quality manually (this round only)",
+    "clear_quality": "Clear"
   },
   "settings": {
     "title": "Settings",

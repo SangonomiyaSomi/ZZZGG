@@ -15,8 +15,8 @@ namespace DukeApp.Core;
 /// </summary>
 public static class TemplateMatcher
 {
-    private const double MinScore = 0.55;
-    private const double MinGap = 0.10;
+    private const double MinScore = 0.50;
+    private const double MinGap = 0.07;
 
     private const int PatchSize = 64;
 
@@ -68,6 +68,15 @@ public static class TemplateMatcher
             if (!string.IsNullOrEmpty(bestHash) && bestHash == otherHash) continue;
             if (best.Score - other.Score < MinGap)
             {
+                // 图案在格子里错位 1~2px 时分数会被压低，试着平移一下再比
+                var relaxed = ShiftedScores(bgr, cell, candidates, 3);
+                if (relaxed.Count >= 2
+                    && relaxed[0].Score >= MinScore
+                    && relaxed[0].Score - relaxed[1].Score >= MinGap)
+                {
+                    return (relaxed[0].Item, relaxed[0].Score, null);
+                }
+
                 // 玩家实测过：这种「打平」的情况第一名往往是对的，只是分数没拉开。
                 // 只给第一名加问号，别把第二名的名字摆出来误导。
                 return (null, best.Score, $"{best.Item.Name}?");
@@ -78,6 +87,39 @@ public static class TemplateMatcher
         return best.Score >= MinScore
             ? (best.Item, best.Score, null)
             : (null, best.Score, $"{best.Item.Name}?");
+    }
+
+    /// <summary>
+    /// 把格子平移 ±1px 再比一遍，只比前几名候选。
+    /// 图案在格子里错位 1~2px 时相关系数会掉得很厉害，挪一下常常就分开了。
+    /// </summary>
+    private static List<(Item Item, double Score)> ShiftedScores(
+        Mat bgr, Rect cell, IReadOnlyList<Item> candidates, int top)
+    {
+        var pool = candidates.Take(top).ToList();
+        var best = pool.Select(item => (Item: item, Score: 0.0)).ToList();
+
+        for (var dx = -1; dx <= 1; dx++)
+        {
+            for (var dy = -1; dy <= 1; dy++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                var mx = Math.Max(0, Math.Min(bgr.Cols - cell.Width, cell.X + dx));
+                var my = Math.Max(0, Math.Min(bgr.Rows - cell.Height, cell.Y + dy));
+                var moved = new Rect(mx, my, cell.Width, cell.Height);
+                foreach (var (item, score) in Explain(bgr, moved, pool))
+                {
+                    for (var i = 0; i < best.Count; i++)
+                    {
+                        if (best[i].Item.AuctionId != item.AuctionId) continue;
+                        if (score > best[i].Score) best[i] = (item, score);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return best.OrderByDescending(b => b.Score).ToList();
     }
 
     public static List<(Item Item, double Score)> Explain(Mat bgr, Rect cell, IReadOnlyList<Item> candidates)

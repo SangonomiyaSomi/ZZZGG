@@ -74,7 +74,9 @@
     "rate_tooltip": "{1} 局中 {0} 局的中",
     "rate_tooltip_empty": "記録なし",
     "enclosed": "不明ブロック {0} 個を推定（{1}）",
-    "settle_items": "全 {0} 点 · {1} 点を特定"
+    "settle_items": "全 {0} 点 · {1} 点を特定",
+    "pick_quality": "クリックでこのマスの品質を手動指定（今回の局のみ）",
+    "clear_quality": "クリア"
   },
   "settings": {
     "title": "設定",
