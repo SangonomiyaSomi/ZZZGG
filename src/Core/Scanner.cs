@@ -16,6 +16,9 @@ public sealed class ScanResult
     /// <summary>用的还是均匀分布（爆率没录）时为 true。</summary>
     public bool Uniform { get; init; }
 
+    /// <summary>候选已经收敛到只剩一件的格子数（游戏里点筛选只剩一项那种）。</summary>
+    public int KnownCount { get; init; }
+
     /// <summary>这块板是局内拍卖界面还是结算界面。</summary>
     public BoardKind Kind { get; init; } = BoardKind.Auction;
 
@@ -107,6 +110,7 @@ public static class Scanner
             Conservative = conservative,
             BidCap = bidCap,
             Uniform = Valuation.CountUniform(estimates) == estimates.Count,
+            KnownCount = estimates.Count(e => e.Only is not null),
             Kind = kind,
             Signature = MakeSignature(board),
         };

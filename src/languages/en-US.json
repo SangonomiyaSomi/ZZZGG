@@ -62,7 +62,9 @@
     "winner_cost": "Winner paid",
     "last_profit": "Last winner profit",
     "last_value": "Last box value",
-    "last_expected": "Last estimate"
+    "last_expected": "Last estimate",
+    "confirmed": "{} confirmed",
+    "candidates": "{} candidates"
   },
   "settings": {
     "title": "Settings",
