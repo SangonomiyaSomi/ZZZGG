@@ -84,7 +84,8 @@
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="3">
                     <TextBlock x:Name="BestLabel" Style="{StaticResource CardLabel}"/>
-                    <TextBlock x:Name="BestValue" Style="{StaticResource CardValue}" FontSize="16"/>
+                    <StackPanel x:Name="BestValue" Orientation="Horizontal" Spacing="10"
+                                VerticalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
             </Grid>
         </Border>

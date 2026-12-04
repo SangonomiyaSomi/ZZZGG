@@ -98,6 +98,13 @@
                             Click="OnResetClick"/>
                 </StackPanel>
 
+                <!-- 重置盈亏比例 -->
+                <StackPanel Spacing="6">
+                    <TextBlock x:Name="ResetRateLabel" FontSize="12" Foreground="#A8AEB6"/>
+                    <Button x:Name="ResetRateButton" Width="240" HorizontalAlignment="Left"
+                            Click="OnResetRateClick"/>
+                </StackPanel>
+
                 <Border Height="1" Background="#2A2E36"/>
 
                 <!-- 备注 / 作者 / 声明 -->

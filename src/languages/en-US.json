@@ -70,7 +70,9 @@
     "rate_conservative": "Floor",
     "rate_cap": "Cap",
     "known_short": "Known",
-    "known_hint": "Tick Known, then tap the expected value to enter its real price"
+    "known_hint": "Tick Known, then tap the expected value to enter its real price",
+    "rate_tooltip": "Won {0} of {1} rounds",
+    "rate_tooltip_empty": "No rounds yet"
   },
   "settings": {
     "title": "Settings",
@@ -87,7 +89,10 @@
     "about": "About",
     "version": "Version",
     "window": "Window",
-    "always_on_top": "Keep window on top"
+    "always_on_top": "Keep window on top",
+    "reset_rate": "Reset win-rate counters",
+    "reset_rate_confirm": "The win-rate counters for all three estimates will be cleared. Last round data is kept. Reset?",
+    "reset_rate_done": "Win-rate counters cleared"
   },
   "text": {
     "note_text": "Making an honest living is boring, isn't it? Come with me and become the ZZZ \"Gambling God\".",

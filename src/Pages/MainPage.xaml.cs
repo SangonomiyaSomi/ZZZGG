@@ -138,24 +138,31 @@ public sealed partial class MainPage : Page
 
         // 第三格：按三种估值出价的胜率（赚的次数 ÷ 总次数）
         BestLabel.Text = I18n.T("ui.rate_title");
-        BestValue.Inlines.Clear();
+        BestValue.Children.Clear();
         void AddRateText(string label, int wins, int total)
         {
-            BestValue.Inlines.Add(new Run
+            var block = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            block.Children.Add(new TextBlock
             {
-                Text = label + " ",
+                Text = label,
                 FontSize = 10,
                 Foreground = Theme.TextSecondary,
             });
-            BestValue.Inlines.Add(new Run
+            var percent = new TextBlock
             {
                 Text = StatsData.WinRate(wins, total) is { } r
                     ? (r * 100).ToString("0") + "%"
                     : "—",
                 FontSize = 12,
                 Foreground = Theme.AccentBrush,
-            });
-            BestValue.Inlines.Add(new Run { Text = "   ", FontSize = 10 });
+                // 悬停看原始计数
+                Tag = total > 0 ? $"{wins} / {total}" : null,
+            };
+            ToolTipService.SetToolTip(
+                percent,
+                total > 0 ? I18n.T("ui.rate_tooltip", wins, total) : I18n.T("ui.rate_tooltip_empty"));
+            block.Children.Add(percent);
+            BestValue.Children.Add(block);
         }
 
         if (stats.ExpectedTotal > 0 || stats.ConservativeTotal > 0 || stats.CapTotal > 0)
@@ -167,11 +174,12 @@ public sealed partial class MainPage : Page
         }
         else
         {
-            BestValue.Inlines.Add(new Run
+            BestValue.Children.Add(new TextBlock
             {
                 Text = "—",
                 FontSize = 12,
                 Foreground = Theme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
             });
         }
         ModeHint.Text = I18n.T("ui.mode_now", I18n.T("ui." + ModeKey(stats.Mode)));
