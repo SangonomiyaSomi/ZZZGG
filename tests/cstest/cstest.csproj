@@ -10,8 +10,7 @@
   <ItemGroup>
     <!-- 直接链接 WinUI 项目里的 Core 源码，保证测的就是正在用的那份。
          ValuationReader 依赖 WinRT OCR，控制台测试用不到，排除。 -->
-    <Compile Include="..\..\src\Core\*.cs" LinkBase="Core"
-             Exclude="..\..\src\Core\ModeDetector.cs" />
+    <Compile Include="..\..\src\Core\*.cs" LinkBase="Core" />
     <Compile Include="..\..\src\Services\AppPaths.cs" LinkBase="Services" />
     <Compile Include="..\..\src\Services\StatsData.cs" LinkBase="Services" />
     <Compile Include="..\..\src\Services\ProbabilityStore.cs" LinkBase="Services" />
@@ -21,3 +20,5 @@
     <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
   </ItemGroup>
 </Project>
+
+

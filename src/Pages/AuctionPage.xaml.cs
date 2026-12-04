@@ -407,7 +407,7 @@ public sealed partial class AuctionPage : Page
             // 局内状态栏不再显示「已学习 N 件」，这条信息只在结算弹窗里给
             // 学完之后先别让主界面把同一张结算图再抓回来
             if (App.CurrentWindow is not null)
-                App.CurrentWindow.SuppressAutoJumpUntil = DateTime.Now.AddSeconds(12);
+                App.CurrentWindow.SuppressAutoJumpUntil = DateTime.Now.AddSeconds(3);
             // 新的一局：手填保护清零
             ResetManualFlags();
             _ = ShowSettlementDialogAsync(profit, boxValue, winnerCost, items, scan, frame);
