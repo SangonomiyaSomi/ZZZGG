@@ -46,6 +46,8 @@ public sealed partial class AuctionPage : Page
     private DateTime _settleOcrAt = DateTime.MinValue;
     private long? _lastBoxValue;
     private long? _lastWinnerCost;
+    private int _settleCells;
+    private DateTime _settleCellsAt = DateTime.MinValue;
     private string? _pendingMode;
     private DateTime _lastOcr = DateTime.MinValue;
     private IReadOnlyList<Item> _pool = Array.Empty<Item>();
@@ -192,10 +194,25 @@ public sealed partial class AuctionPage : Page
                         else if (scan is { Kind: BoardKind.Settlement })
                         {
                             // 结算画面的藏品是一件一件飞进来的，数字也是最后才亮。
-                            // 先等玩家把动画跳过去（点「下一页」），满 2 秒再读；读不到就每 0.5 秒重试。
+                            // 判据：占格数 >= 96（最少一局也不低于这个数）且 2 秒内不再变化，
+                            // 说明飞入动画放完了，这时候再去读数字；读不到就每 0.5 秒重试。
                             _settleSeenAt ??= DateTime.UtcNow;
-                            var waited = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 2.0;
-                            if (!_settleLearned && waited
+
+                            var (_, cellsNow, _) = Scanner.Summarize(scan.Board);
+                            if (cellsNow != _settleCells)
+                            {
+                                _settleCells = cellsNow;
+                                _settleCellsAt = DateTime.UtcNow;
+                            }
+
+                            // 藏品是一件一件飞进来的，占格数只要连续 2 秒不再变化就说明放完了。
+                            // 不卡死 96 格：识别会低估几个格子，卡死会导致永远等不到。
+                            var boardReady = _settleCells >= 40
+                                && (DateTime.UtcNow - _settleCellsAt).TotalSeconds >= 2.0;
+                            var settleGiveUp =
+                                (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 10.0;
+
+                            if (!_settleLearned && (boardReady || settleGiveUp)
                                 && (DateTime.UtcNow - _settleOcrAt).TotalSeconds >= 0.5)
                             {
                                 _settleOcrAt = DateTime.UtcNow;
@@ -222,16 +239,24 @@ public sealed partial class AuctionPage : Page
                         _pendingMode = null;
                         if (scan.Kind == BoardKind.Settlement)
                         {
-                            // 结算界面：等满 2 秒、同一局只学一次
+                            // 结算界面：占格数稳定（动画放完）后学习，同一局只学一次
                             _settleSeenAt ??= DateTime.UtcNow;
-                            var settleWaited =
-                                (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 2.0;
 
-                            // 两个数字都读到才学习；8 秒还读不齐就不等了，先把数量学掉
+                            var (_, cellsNow, _) = Scanner.Summarize(scan.Board);
+                            if (cellsNow != _settleCells)
+                            {
+                                _settleCells = cellsNow;
+                                _settleCellsAt = DateTime.UtcNow;
+                            }
+
+                            var boardReady = _settleCells >= 40
+                                && (DateTime.UtcNow - _settleCellsAt).TotalSeconds >= 2.0;
+                            var giveUp = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 10.0;
+
+                            // 两个数字都读到才学习；10 秒还读不齐就不等了，先把数量学掉
                             var haveNumbers = boxValue is not null && winnerCost is not null;
-                            var giveUp = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 8.0;
 
-                            if (!_settleLearned && settleWaited
+                            if (!_settleLearned && (boardReady || giveUp)
                                 && scan.Signature != _settleSignature
                                 && (haveNumbers || giveUp))
                             {
@@ -248,6 +273,8 @@ public sealed partial class AuctionPage : Page
                                 _lastBoxValue = null;
                                 _lastWinnerCost = null;
                                 _settleOcrAt = DateTime.MinValue;
+                                _settleCells = 0;
+                                _settleCellsAt = DateTime.MinValue;
                             }
 
                             _settleLearned = false;
