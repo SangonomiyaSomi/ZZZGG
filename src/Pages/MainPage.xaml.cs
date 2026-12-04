@@ -139,9 +139,6 @@ public sealed partial class MainPage : Page
         BestValue.Text = stats.LastExpected > 0 ? stats.LastExpected.ToString("N0") : "—";
         BestValue.Foreground = Theme.TextPrimary;
         ModeHint.Text = I18n.T("ui.mode_now", I18n.T("ui." + ModeKey(stats.Mode)));
-        NetValue.Foreground = stats.NetProfit >= 0 ? Theme.AccentBrush : Theme.Brush("#E5484D");
-        WinRateValue.Foreground = Theme.TextPrimary;
-        BestValue.Foreground = Theme.TextPrimary;
 
         CommonName.Text = I18n.T("ui.mode_common");
         NewRichName.Text = I18n.T("ui.mode_newrich");

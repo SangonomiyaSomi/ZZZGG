@@ -206,8 +206,8 @@ public sealed partial class AuctionPage : Page
                             }
 
                             // 藏品是一件一件飞进来的，占格数只要连续 2 秒不再变化就说明放完了。
-                            // 不卡死 96 格：识别会低估几个格子，卡死会导致永远等不到。
-                            var boardReady = _settleCells >= 40
+                            // 门槛 60 格：真结算最少 96 格（识别会低估），局内被误判时通常远小于这个数。
+                            var boardReady = _settleCells >= 60
                                 && (DateTime.UtcNow - _settleCellsAt).TotalSeconds >= 2.0;
                             var settleGiveUp =
                                 (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 10.0;
@@ -249,7 +249,7 @@ public sealed partial class AuctionPage : Page
                                 _settleCellsAt = DateTime.UtcNow;
                             }
 
-                            var boardReady = _settleCells >= 40
+                            var boardReady = _settleCells >= 60
                                 && (DateTime.UtcNow - _settleCellsAt).TotalSeconds >= 2.0;
                             var giveUp = (DateTime.UtcNow - _settleSeenAt.Value).TotalSeconds >= 10.0;
 
@@ -279,6 +279,10 @@ public sealed partial class AuctionPage : Page
 
                             _settleLearned = false;
                             _settleSeenAt = null;
+                            // 不在结算界面时也要把占格记录清掉，否则两次误判之间会
+                            // 用同一个 _settleCellsAt 凑出「稳定 2 秒」而提前弹窗
+                            _settleCells = 0;
+                            _settleCellsAt = DateTime.MinValue;
                             var sig = scan.Signature;
                             if (sig != _signature)
                             {
@@ -316,10 +320,6 @@ public sealed partial class AuctionPage : Page
 
         // 这一局的账：赚/亏 = 盲盒价值 − 获拍者花费
         long? profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : null;
-
-        // 目前没有可靠的「获拍者是不是玩家」判据，先按「这局赚了」记一次获拍，
-        // 得拍率因此偏乐观；等以后能认出头像/名字再改精确。
-        stats.RecordRound(profit is > 0, profit ?? 0);
 
         // 主界面顶部显示「上一局」的三个数，这里先存下来
         var expected = (long)Valuation.Advice(scan.Board.Items
