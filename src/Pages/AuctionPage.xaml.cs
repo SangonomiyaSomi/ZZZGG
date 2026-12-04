@@ -314,10 +314,12 @@ public sealed partial class AuctionPage : Page
         var stats = StatsData.Current;
         ProbabilityStore.Learn(stats.Mode, counts, cells);
 
-        var poolList = _pool.ToList();
-        var expected = (long)Valuation.Advice(scan.Board.Items
-            .Select(i => Valuation.EstimateFor(poolList, Scanner.ToObservation(i)))
-            .ToList()).Expected;
+        // 这一局的账：赚/亏 = 盲盒价值 − 获拍者花费
+        long? profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : null;
+
+        // 目前没有可靠的「获拍者是不是玩家」判据，先按「这局赚了」记一次获拍，
+        // 得拍率因此偏乐观；等以后能认出头像/名字再改精确。
+        stats.RecordRound(profit is > 0, profit ?? 0);
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -327,7 +329,7 @@ public sealed partial class AuctionPage : Page
                 App.CurrentWindow.SuppressAutoJumpUntil = DateTime.Now.AddSeconds(12);
             // 新的一局：手填保护清零
             ResetManualFlags();
-            _ = ShowSettlementDialogAsync(expected, boxValue, winnerCost, items);
+            _ = ShowSettlementDialogAsync(profit, boxValue, winnerCost, items);
         });
     }
 
@@ -342,23 +344,10 @@ public sealed partial class AuctionPage : Page
     }
 
     /// <summary>结算学完弹个小窗，顺便把游戏给的真实盲盒价值和我们的估值摆在一起对比。</summary>
-    private async Task ShowSettlementDialogAsync(long expected, long? boxValue, long? winnerCost, int items)
+    private async Task ShowSettlementDialogAsync(long? profit, long? boxValue, long? winnerCost, int items)
     {
         var panel = new StackPanel { Spacing = 10, MinWidth = 280 };
 
-        var expectedText = new TextBlock
-        {
-            Text = I18n.T("ui.expected"),
-            FontSize = 12,
-            Foreground = Theme.Brush("#8A9098"),
-        };
-        var expectedValue = new TextBlock
-        {
-            Text = expected.ToString("N0"),
-            FontSize = 22,
-            FontFamily = new FontFamily("Consolas"),
-            Foreground = Theme.Brush("#7FB0E0"),
-        };
         var boxText = new TextBlock
         {
             Text = I18n.T("ui.box_value"),
@@ -394,8 +383,6 @@ public sealed partial class AuctionPage : Page
             TextWrapping = TextWrapping.Wrap,
         };
 
-        // 盈亏 = 盲盒价值 − 获拍者花费。不看获拍者是 1P 还是电脑，这一局的实际成交价就是花费
-        long? profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : null;
         var profitText = new TextBlock
         {
             Text = I18n.T("ui.profit"),
@@ -425,11 +412,53 @@ public sealed partial class AuctionPage : Page
         valueRow.Children.Add(costBlock);
         XamlGrid.SetColumn(costBlock, 1);
 
+        // 弹窗下半部分：这一局的价值/花费 + 三项累计战绩（替代原来的估值）
+        var stats = StatsData.Current;
+        var statsRow = new XamlGrid { ColumnSpacing = 12, Margin = new Thickness(0, 4, 0, 0) };
+        for (var i = 0; i < 3; i++)
+            statsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        StackPanel MakeStat(string label, string value, Brush brush)
+        {
+            var block = new StackPanel { Spacing = 2 };
+            block.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 11,
+                Foreground = Theme.Brush("#8A9098"),
+            });
+            block.Children.Add(new TextBlock
+            {
+                Text = value,
+                FontSize = 16,
+                FontFamily = new FontFamily("Consolas"),
+                Foreground = brush,
+            });
+            return block;
+        }
+
+        var winRateBlock = MakeStat(I18n.T("ui.win_rate"), $"{stats.WinRate:0.0}%", Theme.TextPrimary);
+        var netBlock = MakeStat(I18n.T("ui.net_income"), stats.NetProfit.ToString("N0"),
+            stats.NetProfit >= 0 ? Theme.Brush("#5FD38D") : Theme.Brush("#E5484D"));
+        var bestBlock = MakeStat(I18n.T("ui.best_round"), stats.BestRound.ToString("N0"), Theme.TextPrimary);
+
+        var winRateHost = new StackPanel();
+        winRateHost.Children.Add(winRateBlock);
+        var netHost = new StackPanel();
+        netHost.Children.Add(netBlock);
+        var bestHost = new StackPanel();
+        bestHost.Children.Add(bestBlock);
+        statsRow.Children.Add(winRateHost);
+        XamlGrid.SetColumn(winRateHost, 0);
+        statsRow.Children.Add(netHost);
+        XamlGrid.SetColumn(netHost, 1);
+        statsRow.Children.Add(bestHost);
+        XamlGrid.SetColumn(bestHost, 2);
+
         panel.Children.Add(profitText);
         panel.Children.Add(profitNumber);
-        panel.Children.Add(expectedText);
-        panel.Children.Add(expectedValue);
         panel.Children.Add(valueRow);
+        panel.Children.Add(statsRow);
         panel.Children.Add(hint);
 
         var dialog = new ContentDialog
@@ -441,6 +470,13 @@ public sealed partial class AuctionPage : Page
             RequestedTheme = ElementTheme.Dark,
         };
 
+        // 2 秒后自动关掉，然后回主界面，省得每次还要手点「关闭」
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2000);
+            DispatcherQueue.TryEnqueue(() => dialog.Hide());
+        });
+
         try
         {
             await dialog.ShowAsync();
@@ -449,6 +485,8 @@ public sealed partial class AuctionPage : Page
         {
             // 同时有别的弹窗时忽略
         }
+
+        DispatcherQueue.TryEnqueue(() => App.CurrentWindow?.NavigateTo("main"));
     }
 
     private void Render(ScanResult scan, (long Low, long High)? valuation = null)
