@@ -32,3 +32,5 @@ tests/_*.ps1
 *.user
 Thumbs.db
 desktop.ini
+
+build/release/
