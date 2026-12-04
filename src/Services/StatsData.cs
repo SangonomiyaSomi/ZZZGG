@@ -13,6 +13,8 @@ public sealed class StatsData
     public long LastProfit { get; set; }
     public long? LastBoxValue { get; set; }
     public long LastExpected { get; set; }
+    public long LastConservative { get; set; }
+    public long LastBidCap { get; set; }
     public string LastMode { get; set; } = "";
 
     private static StatsData? _current;
@@ -48,13 +50,26 @@ public sealed class StatsData
         }
     }
 
-    /// <summary>记下最近一局的盈亏、藏品价值、我方估值和场次。</summary>
-    public void RecordLast(long profit, long? boxValue, long expected, string mode)
+    /// <summary>记下最近一局的盈亏、藏品价值、我方三个估值和场次。</summary>
+    public void RecordLast(
+        long profit, long? boxValue, long expected, long conservative, long bidCap, string mode)
     {
         LastProfit = profit;
         LastBoxValue = boxValue;
         LastExpected = expected;
+        LastConservative = conservative;
+        LastBidCap = bidCap;
         LastMode = mode;
         Save();
+    }
+
+    /// <summary>
+    /// 实际价值是我方估值的多少倍：>1 说明估低了（划算），<1 说明估高了。
+    /// 用比值是为了让大众场和富豪场能横向比较。
+    /// </summary>
+    public static double? Ratio(long? boxValue, long estimate)
+    {
+        if (boxValue is not { } value || estimate <= 0) return null;
+        return (double)value / estimate;
     }
 }

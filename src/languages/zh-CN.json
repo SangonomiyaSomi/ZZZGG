@@ -64,7 +64,11 @@
     "last_value": "上局藏品价值",
     "last_expected": "上局估值",
     "confirmed": "{} 件已确认",
-    "candidates": "{0} 选 1"
+    "candidates": "{0} 选 1",
+    "rate_title": "上局盈亏比例",
+    "rate_expected": "期望",
+    "rate_conservative": "保底",
+    "rate_cap": "上限"
   },
   "settings": {
     "title": "设置",
