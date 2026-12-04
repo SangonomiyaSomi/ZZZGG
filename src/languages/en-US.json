@@ -81,7 +81,12 @@
     "known_only": "Known only",
     "unknown_only": "Unknown only",
     "export": "Export",
-    "exported": "Exported to {0}"
+    "exported": "Exported to {0}",
+    "save": "Save",
+    "fix_name_hint": "Type the right name",
+    "fix_name_tip": "Tap the pencil to fix",
+    "no_candidates": "No item matches this outline + quality",
+    "fix_name": "Fix"
   },
   "settings": {
     "title": "Settings",
