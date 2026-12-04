@@ -784,12 +784,12 @@ public sealed partial class AuctionPage : Page
 
             var editButton = new Button
             {
-                Content = I18n.T("ui.fix_name"), 
-                FontSize = 11,
-                Padding = new Thickness(5, 0, 5, 0),
+                Content = I18n.T("ui.fix_name"),
+                FontSize = 10,
+                Padding = new Thickness(4, 0, 4, 0),
                 MinWidth = 0,
                 MinHeight = 0,
-                Height = 18,
+                Height = 17,
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = Theme.Brush("#252A32"),
                 Foreground = Theme.TextSecondary,

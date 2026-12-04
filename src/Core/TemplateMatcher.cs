@@ -21,6 +21,12 @@ public static class TemplateMatcher
     /// <summary>候选只剩两个时的分数底线（选项少，第一名基本就是答案）。</summary>
     private const double TinyPoolScore = 0.25;
 
+    /// <summary>绝对分不高但甩开第二名多少，就可以直接认（图案小的藏品分数天生偏低）。</summary>
+    private const double DominantGap = 0.08;
+
+    /// <summary>走「领先幅度」判定时的最低分，再低就当噪声。</summary>
+    private const double DominantScore = 0.08;
+
     private const int PatchSize = 64;
 
     private sealed record IconData(Mat Patch, string Hash);
@@ -65,39 +71,40 @@ public static class TemplateMatcher
 
         var best = scores[0];
 
-        // 分数够高就直接信第一名：三局导出数据显示，问号里有不少第一名本来就是对的，
-        // 只是没领先第二名足够多。同图标的候选下面会跳过，所以这里不用再卡 gap。
+        // 分数够高就直接信第一名：玩家导出数据里，问号有相当一部分第一名本来就是对的，
+        // 只是没领先第二名足够多。
         if (best.Score >= MinScore) return (best.Item, best.Score, null);
 
         // 候选只剩一两个的时候，第一名几乎不可能是错的（可选项本来就少）
         if (scores.Count <= 2 && best.Score >= TinyPoolScore) return (best.Item, best.Score, null);
 
+        // 找第一名后面第一个「图标不同」的对手（同图标本来就不可能靠图案区分）
         var bestHash = LoadIcon(best.Item)?.Hash ?? "";
+        var second = 0.0;
         foreach (var other in scores.Skip(1))
         {
             var otherHash = LoadIcon(other.Item)?.Hash ?? "";
             if (!string.IsNullOrEmpty(bestHash) && bestHash == otherHash) continue;
-            if (best.Score - other.Score < MinGap)
-            {
-                // 图案在格子里错位 1~2px 时分数会被压低，试着平移一下再比
-                var relaxed = ShiftedScores(bgr, cell, candidates, 3);
-                if (relaxed.Count >= 2
-                    && relaxed[0].Score >= MinScore
-                    && relaxed[0].Score - relaxed[1].Score >= MinGap)
-                {
-                    return (relaxed[0].Item, relaxed[0].Score, null);
-                }
-
-                // 玩家实测过：这种「打平」的情况第一名往往是对的，只是分数没拉开。
-                // 只给第一名加问号，别把第二名的名字摆出来误导。
-                return (null, best.Score, $"{best.Item.Name}?");
-            }
-            return (best.Item, best.Score, null);
+            second = other.Score;
+            break;
         }
 
-        return best.Score >= MinScore
-            ? (best.Item, best.Score, null)
-            : (null, best.Score, $"{best.Item.Name}?");
+        // 绝对分低但甩开第二名很多：图案小/半透明的藏品分数天然偏低，排序却是稳的。
+        // 玩家实测「基础异体刃·格挡」「运营异常汇总」这类从来没错过，靠的就是领先幅度。
+        if (best.Score >= DominantScore && best.Score - second >= DominantGap)
+            return (best.Item, best.Score, null);
+
+        // 图案在格子里错位 1~2px 时分数会被整体压低，平移几像素再比一遍
+        var relaxed = ShiftedScores(bgr, cell, candidates, 3);
+        if (relaxed.Count >= 2
+            && relaxed[0].Score >= MinScore
+            && relaxed[0].Score - relaxed[1].Score >= MinGap)
+        {
+            return (relaxed[0].Item, relaxed[0].Score, null);
+        }
+
+        // 实在分不开：只给第一名加问号，不把第二名摆出来误导
+        return (null, best.Score, $"{best.Item.Name}?");
     }
 
     /// <summary>
