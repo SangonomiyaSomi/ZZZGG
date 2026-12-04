@@ -256,7 +256,19 @@ public sealed partial class CatalogPage : Page
         CountLabel.Text = $"{I18n.T("ui.total_items")} {count}";
     }
 
-    private void OnBackClick(object sender, RoutedEventArgs e) => App.CurrentWindow?.NavigateTo("main");
+    /// <summary>从结算弹窗打开的独立窗口时，返回就关窗口。</summary>
+    public Window? HostWindow { get; set; }
+
+    private void OnBackClick(object sender, RoutedEventArgs e)
+    {
+        if (HostWindow is not null)
+        {
+            HostWindow.Close();
+            return;
+        }
+
+        App.CurrentWindow?.NavigateTo("main");
+    }
 }
 
 /// <summary>图鉴卡片的数据。</summary>
