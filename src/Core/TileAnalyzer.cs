@@ -58,10 +58,17 @@ public static class TileAnalyzer
         var bins = new int[36];
         var y2 = Math.Min(h, y + ch);
         var x2 = Math.Min(w, x + cw);
+
+        // 只在「边框那一圈」取底色：图案总画在中间，橙色卷轴、红药瓶这类
+        // 大面积暖色图案会把整块的中位色相拉走，品质就判错了。
+        var mx = Math.Max(2, (int)(cw * 0.12));
+        var my = Math.Max(2, (int)(ch * 0.12));
         for (var yy = Math.Max(0, y); yy < y2; yy++)
         {
+            var onTopOrBottom = yy < y + my || yy >= y2 - my;
             for (var xx = Math.Max(0, x); xx < x2; xx++)
             {
+                if (!onTopOrBottom && xx >= x + mx && xx < x2 - mx) continue;
                 var i = yy * w + xx;
                 if (sat[i] <= 0.35f) continue;
                 var hv = hue[i];
