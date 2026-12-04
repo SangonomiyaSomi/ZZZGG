@@ -76,7 +76,12 @@
     "enclosed": "推斷 {0} 塊未知（{1}）",
     "settle_items": "共 {0} 件 · 認出 {1} 件",
     "pick_quality": "點這個色塊，手動指定這一格的品質（本局有效）",
-    "clear_quality": "清除"
+    "clear_quality": "清除",
+    "filter_summary": "共 {0} / {1} 件",
+    "known_only": "只看已知",
+    "unknown_only": "只看未知",
+    "export": "匯出",
+    "exported": "已匯出到 {0}"
   },
   "settings": {
     "title": "設定",

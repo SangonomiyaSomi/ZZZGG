@@ -48,6 +48,9 @@ public sealed partial class AuctionPage : Page
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
     private readonly HashSet<string> _knownCells = new();
     private readonly Dictionary<string, string> _qualityOverrides = new();
+    private string _filterQuality = "";
+    private string _filterOutline = "";
+    private string _filterKnown = "";
     private readonly Dictionary<string, long> _cellValues = new();
     private string _settleSignature = "";
     private bool _settleLearned;
@@ -71,6 +74,7 @@ public sealed partial class AuctionPage : Page
         Theme.Changed += OnThemeChanged;
         I18n.Changed += OnThemeChanged;
         BuildTables();
+        BuildFilters();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -315,7 +319,7 @@ public sealed partial class AuctionPage : Page
                             {
                                 _settleSignature = scan.Signature;
                                 _settleLearned = true;
-                                LearnFromSettlement(scan, boxValue, winnerCost);
+                                LearnFromSettlement(scan, boxValue, winnerCost, frame);
                             }
                         }
                         else
@@ -365,7 +369,7 @@ public sealed partial class AuctionPage : Page
     }
 
     /// <summary>结算界面：统计本局各品质件数与总占格，修正概率，然后回主界面。</summary>
-    private void LearnFromSettlement(ScanResult scan, long? boxValue, long? winnerCost)
+    private void LearnFromSettlement(ScanResult scan, long? boxValue, long? winnerCost, Mat? frame)
     {
         var (counts, cells, items) = Scanner.Summarize(scan.Board);
         var stats = StatsData.Current;
@@ -398,16 +402,52 @@ public sealed partial class AuctionPage : Page
 
         DispatcherQueue.TryEnqueue(() =>
         {
-            StatusText.Text = I18n.T("ui.settle_learned", items);
+            // 局内状态栏不再显示「已学习 N 件」，这条信息只在结算弹窗里给
             // 学完之后先别让主界面把同一张结算图再抓回来
             if (App.CurrentWindow is not null)
                 App.CurrentWindow.SuppressAutoJumpUntil = DateTime.Now.AddSeconds(12);
             // 新的一局：手填保护清零
             ResetManualFlags();
-            _ = ShowSettlementDialogAsync(profit, boxValue, winnerCost, items, scan.Board.Items);
+            _ = ShowSettlementDialogAsync(profit, boxValue, winnerCost, items, scan, frame);
         });
     }
 
+    /// <summary>底部三组筛选：品质 / 轮廓 / 已知。</summary>
+    private void BuildFilters()
+    {
+        var all = I18n.T("ui.all");
+        FillCombo(FQuality, new[] { ("", all) }
+            .Concat(new[] { "C", "B", "A", "S", "Z" }.Select(q => (q, q))));
+        FillCombo(FOutline, new[] { ("", all) }
+            .Concat(OutlineSizes.Select(s => (s, s.Replace("x", "x")))));
+        FillCombo(FKnown, new[] { ("", all), ("known", I18n.T("ui.known_only")), ("unknown", I18n.T("ui.unknown_only")) });
+    }
+
+    private static readonly string[] OutlineSizes =
+    {
+        "1x1", "1x2", "2x1", "2x2", "2x3", "3x2", "3x3", "3x4", "4x3",
+    };
+
+    private static void FillCombo(ComboBox box, IEnumerable<(string Value, string Text)> items)
+    {
+        box.Items.Clear();
+        foreach (var (value, text) in items)
+        {
+            box.Items.Add(new ComboBoxItem { Content = text, Tag = value });
+        }
+        box.SelectedIndex = 0;
+    }
+
+    private void OnFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _filterQuality = ReadTag(FQuality);
+        _filterOutline = ReadTag(FOutline);
+        _filterKnown = ReadTag(FKnown);
+        if (_lastScan is not null) RenderItems(_lastScan);
+    }
+
+    private static string ReadTag(ComboBox box) =>
+        (box.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
     private void ResetManualFlags()
     {
         foreach (var row in _rarityRows.Concat(_typeRows))
@@ -421,14 +461,70 @@ public sealed partial class AuctionPage : Page
         _qualityOverrides.Clear();
     }
 
+    /// <summary>
+    /// 把这一局的截图和逐块识别结果写进 data\exports\，方便离线比对调算法。
+    /// </summary>
+    private static string ExportSettlement(ScanResult scan, Mat? snapshot)
+    {
+        var dir = Path.Combine(AppPaths.DataDir, "exports");
+        Directory.CreateDirectory(dir);
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+
+        if (snapshot is not null)
+        {
+            Cv2.ImWrite(Path.Combine(dir, $"settle-{stamp}.png"), snapshot);
+        }
+
+        var payload = new
+        {
+            exportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+            kind = scan.Kind.ToString(),
+            grid = new
+            {
+                x0 = Math.Round(scan.Board.Grid.X0, 2),
+                y0 = Math.Round(scan.Board.Grid.Y0, 2),
+                pitchX = Math.Round(scan.Board.Grid.PitchX, 3),
+                pitchY = Math.Round(scan.Board.Grid.PitchY, 3),
+                cols = scan.Board.Grid.Cols,
+                rows = scan.Board.Grid.Rows,
+            },
+            items = scan.Board.Items.Select(i => new
+            {
+                col = i.Col,
+                row = i.Row,
+                spanCols = i.SpanCols,
+                spanRows = i.SpanRows,
+                quality = i.Quality,
+                type = i.Type,
+                hue = Math.Round((double)i.Hue, 1),
+                outlineKnown = i.OutlineKnown,
+                itemId = i.ItemId,
+                itemName = i.ItemName,
+                score = Math.Round(i.ItemScore, 4),
+                bbox = new { x = i.Bbox.X, y = i.Bbox.Y, w = i.Bbox.W, h = i.Bbox.H },
+            }).ToList(),
+        };
+
+        var json = System.Text.Json.JsonSerializer.Serialize(payload, new System.Text.Json.JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        });
+        File.WriteAllText(Path.Combine(dir, $"settle-{stamp}.json"), json, System.Text.Encoding.UTF8);
+
+        snapshot?.Dispose();
+        return dir;
+    }
     /// <summary>结算学完弹个小窗，顺便把游戏给的真实盲盒价值和我们的估值摆在一起对比。</summary>
     private async Task ShowSettlementDialogAsync(
         long? profit,
         long? boxValue,
         long? winnerCost,
         int items,
-        IReadOnlyList<PlacedItem> boardItems)
+        ScanResult scan,
+        Mat? frame)
     {
+        var boardItems = scan.Board.Items;
         var panel = new StackPanel { Spacing = 10, MinWidth = 280 };
 
         var boxText = new TextBlock
@@ -440,7 +536,7 @@ public sealed partial class AuctionPage : Page
         };
         var boxNumber = new TextBlock
         {
-            Text = boxValue is { } v ? v.ToString("N0") : "—",
+            Text = boxValue is { } boxVal ? boxVal.ToString("N0") : "—",
             FontSize = 22,
             FontFamily = new FontFamily("Consolas"),
             Foreground = Theme.Brush("#E8E8E8"),
@@ -453,7 +549,7 @@ public sealed partial class AuctionPage : Page
         };
         var costNumber = new TextBlock
         {
-            Text = winnerCost is { } w ? w.ToString("N0") : "—",
+            Text = winnerCost is { } costVal ? costVal.ToString("N0") : "—",
             FontSize = 22,
             FontFamily = new FontFamily("Consolas"),
             Foreground = Theme.Brush("#E8E8E8"),
@@ -660,9 +756,28 @@ public sealed partial class AuctionPage : Page
         {
             Title = I18n.T("ui.settle_done_title"),
             Content = panel,
+            SecondaryButtonText = I18n.T("ui.export"),
             CloseButtonText = I18n.T("ui.close"),
             XamlRoot = XamlRoot,
             RequestedTheme = ElementTheme.Dark,
+        };
+
+        // 导出这一局的截图和逐块识别结果，方便离线比对、调算法
+        var snapshot = frame?.Clone();
+        dialog.SecondaryButtonClick += (_, args) =>
+        {
+            args.Cancel = true;
+            try
+            {
+                var path = ExportSettlement(scan, snapshot);
+                hint.Text = I18n.T("ui.exported", path);
+                hint.Foreground = Theme.AccentBrush;
+            }
+            catch (Exception ex)
+            {
+                hint.Text = ex.Message;
+                hint.Foreground = Theme.Brush("#E5484D");
+            }
         };
 
         try
@@ -814,6 +929,7 @@ public sealed partial class AuctionPage : Page
             .Select((item, index) => new
             {
                 Item = item,
+                Quality = item.Quality ?? "?",
                 Estimate = index < scan.Estimates.Count
                     ? scan.Estimates[index]
                     : Valuation.EstimateFor(_pool.ToList(), Scanner.ToObservation(item), _valueScale),
@@ -821,7 +937,29 @@ public sealed partial class AuctionPage : Page
             .OrderBy(x => x.Item.Row).ThenBy(x => x.Item.Col)
             .ToList();
 
-        foreach (var row in ordered)
+        // 按筛选条件筛一遍；顶部整箱期望永远是全部，底部合计才是筛完的
+        var visible = ordered.Where(row =>
+        {
+            if (_filterQuality.Length > 0 && row.Quality != _filterQuality) return false;
+            if (_filterOutline.Length > 0 && $"{row.Item.SpanCols}x{row.Item.SpanRows}" != _filterOutline)
+                return false;
+            if (_filterKnown == "known" && !_knownCells.Contains($"c{row.Item.Col}r{row.Item.Row}"))
+                return false;
+            if (_filterKnown == "unknown" && _knownCells.Contains($"c{row.Item.Col}r{row.Item.Row}"))
+                return false;
+            return true;
+        }).ToList();
+
+        var visibleSum = visible.Sum(row =>
+            _knownCells.Contains($"c{row.Item.Col}r{row.Item.Row}")
+                && _cellValues.TryGetValue($"c{row.Item.Col}r{row.Item.Row}", out var manual)
+                ? manual
+                : row.Estimate.Expected);
+
+        FilterSummary.Text = string.Format(I18n.T("ui.filter_summary"), visible.Count, ordered.Count);
+        FilterSum.Text = $"Σ {visibleSum:N0}";
+
+        foreach (var row in visible)
         {
             var item = row.Item;
             var grid = new XamlGrid { Margin = new Thickness(8, 1, 8, 1) };
