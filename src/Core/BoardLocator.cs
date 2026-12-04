@@ -20,7 +20,7 @@ public static class BoardLocator
     public static readonly Roi AuctionRoi = new(0.12, 0.44, 0.12, 0.95);
 
     /// <summary>结算界面右侧的完整藏品阵列。</summary>
-    public static readonly Roi SettlementRoi = new(0.38, 0.90, 0.18, 0.92);
+    public static readonly Roi SettlementRoi = new(0.44, 0.90, 0.18, 0.92);
 
     private const double MinCellPx = 40;
     private const double MaxCellPx = 520;
@@ -288,4 +288,3 @@ public static class BoardLocator
         return (s, v);
     }
 }
-

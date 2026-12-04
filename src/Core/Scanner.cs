@@ -62,12 +62,18 @@ public static class Scanner
             if (boardRatio < 0.30 || boardRatio > 0.75) return null;
         }
 
-        // 结算阵列在画面右半边，右边界要压过 70% 宽；局内板面右边界最多到 60%，
-        // 这一条能挡住「局内某帧定位失败、结果抓到右半块板面」被误判成结算
         if (kind == BoardKind.Settlement)
         {
+            // 结算阵列是居中的（左边界 ~0.46W），局内板面贴左（~0.14W）。
+            // 这两条一起把「局内某帧定位失败、结果抓到右半块板面」挡在外面。
+            if (grid.X0 < bgr.Cols * 0.43) return null;
+
             var rightEdge = grid.X0 + grid.PitchX * grid.Cols;
             if (rightEdge < bgr.Cols * 0.70) return null;
+
+            // 板宽也是死数：结算约 0.32W，局内约 0.42W
+            var boardWidth = grid.PitchX * grid.Cols;
+            if (boardWidth < bgr.Cols * 0.25 || boardWidth > bgr.Cols * 0.40) return null;
         }
 
         // 板面必须完整落在画面内：四周被裁掉一半的截图识别出来的格子是错的，宁可不用
