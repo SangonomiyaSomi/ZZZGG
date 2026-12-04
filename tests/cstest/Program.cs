@@ -78,3 +78,40 @@ foreach (var count in new[] { 1, 3, 6, 12, 30 })
 
 Console.WriteLine();
 Console.WriteLine("（真实值：" + string.Join(" ", ValueModel.Qualities.Select(q => $"{truth[q],10:N0}")) + "）");
+
+// ---- 分场隔离验证 ----
+Console.WriteLine();
+Console.WriteLine("=== 分场隔离 ===");
+var mixed = new List<RoundObservation>();
+// common 场：同样的件数，但每件真实价值只有 rich 场的四分之一
+foreach (var round in rounds)
+{
+    mixed.Add(new RoundObservation
+    {
+        Mode = "rich",
+        Counts = round.Counts,
+        TotalValue = round.TotalValue,
+    });
+    mixed.Add(new RoundObservation
+    {
+        Mode = "common",
+        Counts = round.Counts,
+        TotalValue = round.TotalValue * 0.25,
+    });
+}
+
+var priorNow = ValueModel.Prior(pool);
+var richSolved = ValueModel.Solve(pool, mixed, "rich", priorStrength: 10);
+var commonSolved = ValueModel.Solve(pool, mixed, "common", priorStrength: 10);
+var none = ValueModel.Solve(pool, mixed, "newrich", priorStrength: 10);
+
+Console.WriteLine("品质        先验        rich 场        common 场     newrich(无数据)");
+foreach (var q in ValueModel.Qualities)
+{
+    Console.WriteLine($"{q,4} {priorNow[q],12:N0} {richSolved[q],14:N0} {commonSolved[q],14:N0} {none[q],16:N0}");
+}
+
+Console.WriteLine();
+Console.WriteLine("rich/common 的比（应接近 4，说明两套互不污染）：");
+foreach (var q in ValueModel.Qualities)
+    Console.WriteLine($"{q,4}  {(commonSolved[q] > 0 ? richSolved[q] / commonSolved[q] : 0),8:F2}  （真值 4.00）");

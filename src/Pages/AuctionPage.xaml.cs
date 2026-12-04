@@ -101,7 +101,7 @@ public sealed partial class AuctionPage : Page
         // 用已积累的实战数据反解各品质有效单价（局数少时会自动缩回全库均值）
         try
         {
-            _valueScale = ValueModel.Scales(_pool.ToList());
+            _valueScale = ValueModel.Scales(_pool.ToList(), StatsData.Current.Mode);
         }
         catch
         {
@@ -376,7 +376,7 @@ public sealed partial class AuctionPage : Page
 
         try
         {
-            _valueScale = ValueModel.Scales(_pool.ToList());
+            _valueScale = ValueModel.Scales(_pool.ToList(), StatsData.Current.Mode);
         }
         catch
         {
