@@ -102,33 +102,6 @@ public static class Scanner
             .Select(item => Valuation.EstimateFor(pool.ToList(), ToObservation(item)))
             .ToList();
 
-        // 完整揭示的格子里是彩色原图，和候选图标比形状就能认出是哪一件；
-        // 白色剪影的格子 IconMatcher 内部会直接放弃，不会瞎猜。
-        if (kind == BoardKind.Auction)
-        {
-            for (var i = 0; i < board.Items.Count && i < estimates.Count; i++)
-            {
-                if (estimates[i].Only is not null) continue;
-                var (bx, by, bw, bh) = board.Items[i].Bbox;
-                if (bw < 24 || bh < 24) continue;
-
-                var box = new Rect(bx, by, bw, bh);
-                var hit = IconMatcher.Recognize(bgr, box, estimates[i].Candidates);
-
-                // 窄池认不出来时放宽类型再试一次：彩色图案常常会把类型识别带偏
-                if (hit is null)
-                {
-                    var wide = Valuation.ByQualityAndSize(pool.ToList(), estimates[i].Observation);
-                    if (wide.Count > estimates[i].Candidates.Count)
-                        hit = IconMatcher.Recognize(bgr, box, wide);
-                }
-
-                if (hit is null) continue;
-                estimates[i].Known = hit;
-                board.Items[i].Type = hit.Category;
-            }
-        }
-
         var (expected, conservative, bidCap) = Valuation.Advice(estimates);
 
         return new ScanResult

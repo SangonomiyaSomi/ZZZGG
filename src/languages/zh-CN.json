@@ -68,7 +68,9 @@
     "rate_title": "估值盈亏比例",
     "rate_expected": "期望",
     "rate_conservative": "保底",
-    "rate_cap": "上限"
+    "rate_cap": "上限",
+    "known_short": "已知",
+    "known_hint": "勾选「已知」后可点期望价值手填真实价格"
   },
   "settings": {
     "title": "设置",

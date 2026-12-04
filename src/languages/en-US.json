@@ -68,7 +68,9 @@
     "rate_title": "Win rate by estimate",
     "rate_expected": "Exp",
     "rate_conservative": "Floor",
-    "rate_cap": "Cap"
+    "rate_cap": "Cap",
+    "known_short": "Known",
+    "known_hint": "Tick Known, then tap the expected value to enter its real price"
   },
   "settings": {
     "title": "Settings",

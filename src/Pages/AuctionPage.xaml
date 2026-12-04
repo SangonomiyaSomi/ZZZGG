@@ -94,13 +94,16 @@
                                 <ColumnDefinition Width="44"/>
                                 <ColumnDefinition Width="24"/>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="70"/>
+                                <ColumnDefinition Width="26"/>
+                                <ColumnDefinition Width="74"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" x:Name="ColPos" FontSize="10" Foreground="#7A8088"/>
                             <TextBlock Grid.Column="1" x:Name="ColOutline" FontSize="10" Foreground="#7A8088"/>
                             <TextBlock Grid.Column="2" x:Name="ColQuality" FontSize="10" Foreground="#7A8088"/>
                             <TextBlock Grid.Column="3" x:Name="ColNote" FontSize="10" Foreground="#7A8088"/>
-                            <TextBlock Grid.Column="4" x:Name="ColExpected" FontSize="10" Foreground="#7A8088"
+                            <TextBlock Grid.Column="4" x:Name="ColKnown" FontSize="10" Foreground="#7A8088"
+                                       TextAlignment="Center"/>
+                            <TextBlock Grid.Column="5" x:Name="ColExpected" FontSize="10" Foreground="#7A8088"
                                        TextAlignment="Right"/>
                         </Grid>
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
