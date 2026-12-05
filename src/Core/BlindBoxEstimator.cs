@@ -164,7 +164,10 @@ public static class BlindBoxEstimator
             if (typed.Count > 0) cands = typed;
         }
         var list = cands.ToList();
-        return list.Count == 0 ? 0 : list.Average(i => i.Value);
+        if (list.Count == 0) return 0;
+        // 与单格估值同口径：价值越低概率越高
+        var weights = Valuation.ValueWeights(list);
+        return weights.Select((x, idx) => x * list[idx].Value).Sum();
     }
 
     private static Dictionary<string, double> QualityPrior(string modeId)

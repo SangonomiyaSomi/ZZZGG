@@ -61,6 +61,7 @@ public static class TileAnalyzer
 
         // 只在「边框那一圈」取底色：图案总画在中间，橙色卷轴、红药瓶这类
         // 大面积暖色图案会把整块的中位色相拉走，品质就判错了。
+        // 边带 12%：实测收到 5% 反而让识别率从 33/34 掉到 28/34（边带太窄容易吃到抗锯齿）
         var mx = Math.Max(2, (int)(cw * 0.12));
         var my = Math.Max(2, (int)(ch * 0.12));
         for (var yy = Math.Max(0, y); yy < y2; yy++)

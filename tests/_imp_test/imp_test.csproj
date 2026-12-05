@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformVersion>10.0.19041.0</TargetPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>x64</Platforms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Core\Database.cs" />
+    <Compile Include="..\..\src\Core\ImportPipeline.cs" />
+    <Compile Include="..\..\src\Core\Items.cs" /><Compile Include="..\..\src\Core\Grid.cs" />
+    <Compile Include="..\..\src\Core\ValueModel.cs" />
+    <Compile Include="..\..\src\Core\Valuation.cs" />
+    <Compile Include="..\..\src\Services\AppPaths.cs" />
+    <Compile Include="..\..\src\Services\StatsData.cs" />
+    <Compile Include="..\..\src\Services\ProbabilityStore.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Data.OleDb" Version="9.0.0" />
+  </ItemGroup>
+</Project>

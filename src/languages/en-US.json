@@ -102,7 +102,11 @@
     "import_done": "Import complete. Database updated. Thanks for feeding me!\n\n{0} files · {1} rounds · {2} observations · {3} probability rows updated",
     "import_skipped": "{0} files had no auction snapshot and were skipped",
     "import_done_status": "Import finished",
-    "importing": "Importing {0} files…"
+    "importing": "Importing {0} files…",
+    "confidence": "Revealed {0:F0}% · {1} hidden · Confidence {2}",
+    "confidence_high": "High",
+    "confidence_mid": "Medium",
+    "confidence_low": "Low"
   },
   "settings": {
     "title": "Settings",

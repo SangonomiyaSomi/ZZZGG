@@ -148,6 +148,7 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0" Margin="0,0,0,6">
@@ -245,6 +246,8 @@
 
                     <TextBlock Grid.Row="7" x:Name="EditHint" FontSize="10" Foreground="#6E747C"
                                Margin="0,6,0,0"/>
+                    <TextBlock Grid.Row="8" x:Name="ConfidenceText" FontSize="10" Foreground="#7A8088"
+                               Margin="0,4,0,0" TextWrapping="Wrap"/>
                 </Grid>
             </Border>
         </Grid>

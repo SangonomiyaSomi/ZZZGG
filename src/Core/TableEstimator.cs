@@ -62,12 +62,20 @@ public static class TableEstimator
 
         var revealedValue = known.Sum(i => Valuation.EstimateFor(pool, Scanner.ToObservation(i)).Expected);
 
-        // 全库的每格平均价值（按品质）
+        // 全库的每格价值（按品质）——用负相关加权后的期望，不是算术平均
         var perCell = pool
             .GroupBy(i => i.Quality)
             .ToDictionary(
                 g => g.Key,
-                g => g.Sum(i => i.Value) / Math.Max(1.0, g.Sum(i => (double)i.Area)));
+                g =>
+                {
+                    var items = g.ToList();
+                    var weights = Valuation.ValueWeights(items);
+                    var area = items.Sum(i => (double)i.Area);
+                    // 权重已归一化（Σw=1），乘回件数才是总价值
+                    var expected = weights.Select((w, idx) => w * items[idx].Value).Sum();
+                    return expected * items.Count / Math.Max(1.0, area);
+                });
 
         // 表格给出的各品质总占格 → 减掉已揭示的，得到「还藏在未揭示格子里」的量
         var remain = new Dictionary<string, int>();

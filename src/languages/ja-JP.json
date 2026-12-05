@@ -102,7 +102,11 @@
     "import_done": "インポート完了。データベースを更新しました。ごちそうさま！\n\n{0} ファイル · {1} 試合 · {2} 観測 · {3} 行更新",
     "import_skipped": "{0} 件は局内データがないためスキップ",
     "import_done_status": "インポート完了",
-    "importing": "{0} 件を取り込み中…"
+    "importing": "{0} 件を取り込み中…",
+    "confidence": "判明率 {0:F0}% · 未判明 {1} マス · 信頼度 {2}",
+    "confidence_high": "高",
+    "confidence_mid": "中",
+    "confidence_low": "低"
   },
   "settings": {
     "title": "設定",
