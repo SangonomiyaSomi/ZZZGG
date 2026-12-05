@@ -96,7 +96,13 @@
     "cells_eval": "est {0} ({1} seen)",
     "eval_hint": "auto {0}/cell",
     "outline_pick": "Click to set the outline yourself",
-    "clear_outline": "Clear"
+    "clear_outline": "Clear",
+    "import": "Import",
+    "import_title": "Import real rounds",
+    "import_done": "Import complete. Database updated. Thanks for feeding me!\n\n{0} files · {1} rounds · {2} observations · {3} probability rows updated",
+    "import_skipped": "{0} files had no auction snapshot and were skipped",
+    "import_done_status": "Import finished",
+    "importing": "Importing {0} files…"
   },
   "settings": {
     "title": "Settings",

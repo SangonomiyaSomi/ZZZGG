@@ -624,7 +624,9 @@ public sealed partial class AuctionPage : Page
         ScanResult scan,
         Mat? snapshot,
         IReadOnlyDictionary<string, string> corrections,
-        AuctionCapture? auction)
+        AuctionCapture? auction,
+        long? boxValue,
+        long? winnerCost)
     {
         var dir = Path.Combine(AppPaths.DataDir, "exports");
         Directory.CreateDirectory(dir);
@@ -664,6 +666,9 @@ public sealed partial class AuctionPage : Page
                 correctedName = corrections.TryGetValue($"c{i.Col}r{i.Row}", out var fix) ? fix : null,
                 bbox = new { x = i.Bbox.X, y = i.Bbox.Y, w = i.Bbox.W, h = i.Bbox.H },
             }).ToList(),
+            boxValue,
+            winnerCost,
+            profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : (long?)null,
             auction,
         };
 
@@ -1054,7 +1059,7 @@ public sealed partial class AuctionPage : Page
         {
             try
             {
-                var path = ExportSettlement(scan, snapshot, _settleCorrections, _lastCapture);
+                var path = ExportSettlement(scan, snapshot, _settleCorrections, _lastCapture, boxValue, winnerCost);
                 hint.Text = I18n.T("ui.exported", path);
                 hint.Foreground = Theme.AccentBrush;
             }

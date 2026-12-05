@@ -96,7 +96,13 @@
     "cells_eval": "评估 {0} 格（已见 {1}）",
     "eval_hint": "程序：{0}/格",
     "outline_pick": "点这里手动指定轮廓",
-    "clear_outline": "清除指定"
+    "clear_outline": "清除指定",
+    "import": "导入",
+    "import_title": "导入真实对局",
+    "import_done": "导入完成，数据库已更新，感谢投喂。\n\n文件 {0} 个 · 有效对局 {1} 局 · 条件概率观测 {2} 条 · 概率表更新 {3} 行",
+    "import_skipped": "另有 {0} 个文件缺少局内数据，已跳过",
+    "import_done_status": "导入完成",
+    "importing": "正在导入 {0} 个文件…"
   },
   "settings": {
     "title": "设置",

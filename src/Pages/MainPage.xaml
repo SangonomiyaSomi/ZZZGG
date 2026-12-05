@@ -225,6 +225,9 @@
             <Button Grid.Column="0" x:Name="GalleryButton" Width="104" Height="34" Padding="0"
                     Style="{StaticResource GhostButton}" FontSize="12" Click="OnGalleryClick"/>
 
+            <Button Grid.Column="1" x:Name="ImportButton" Width="72" Height="34" Padding="0"
+                    Style="{StaticResource GhostButton}" FontSize="12" Click="OnImportClick"/>
+
             <TextBlock Grid.Column="3" x:Name="ModeHint" FontSize="12" Foreground="#7A8088"
                        VerticalAlignment="Center" Margin="0,0,4,0"/>
         </Grid>
