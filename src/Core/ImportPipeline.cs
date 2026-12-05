@@ -53,6 +53,17 @@ public static class ImportPipeline
         return -1;
     }
 
+    /// <summary>读属性：先按 camelCase，失败再按 PascalCase（兼容 1.1.0 导出的旧文件）。</summary>
+    private static bool TryProp(JsonElement element, string name, out JsonElement value)
+    {
+        if (element.TryGetProperty(name, out value)) return true;
+        if (name.Length > 0)
+        {
+            var pascal = char.ToUpperInvariant(name[0]) + name[1..];
+            if (element.TryGetProperty(pascal, out value)) return true;
+        }
+        return false;
+    }
     public static Report Run(IReadOnlyList<string> paths, IReadOnlyList<Item> pool, string dbPath)
     {
         var report = new Report();
@@ -85,7 +96,11 @@ public static class ImportPipeline
         {
             if (round.Expected <= 0) continue;
             if (!perMode.TryGetValue(round.Mode, out var list)) perMode[round.Mode] = list = new List<double>();
-            list.Add(round.Value / round.Expected);
+
+            // round.Expected 里已经乘过当时生效的系数，先除回去再算比值，
+            // 否则「旧系数 × 新比值」会把误差越放越大。
+            var applied = Math.Max(0.05, ValueModel.ModeFactor(round.Mode));
+            list.Add(round.Value / (round.Expected / applied));
         }
 
         foreach (var kv in perMode.OrderBy(k => k.Key))
@@ -143,33 +158,33 @@ public static class ImportPipeline
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         var root = doc.RootElement;
-        if (!root.TryGetProperty("auction", out var auction) || auction.ValueKind != JsonValueKind.Object) return null;
-        if (!root.TryGetProperty("boxValue", out var box) || box.ValueKind != JsonValueKind.Number) return null;
+        if (!TryProp(root, "auction", out var auction) || auction.ValueKind != JsonValueKind.Object) return null;
+        if (!TryProp(root, "boxValue", out var box) || box.ValueKind != JsonValueKind.Number) return null;
 
         var round = new Round
         {
-            Mode = auction.TryGetProperty("mode", out var m) ? m.GetString() ?? "" : "",
+            Mode = TryProp(auction, "mode", out var m) ? m.GetString() ?? "" : "",
             Value = box.GetInt64(),
-            Expected = auction.TryGetProperty("expected", out var e) && e.ValueKind == JsonValueKind.Number
+            Expected = TryProp(auction, "expected", out var e) && e.ValueKind == JsonValueKind.Number
                 ? e.GetDouble()
                 : 0,
         };
         if (string.IsNullOrEmpty(round.Mode)) round.Mode = "common";
 
-        if (auction.TryGetProperty("cells", out var cells) && cells.ValueKind == JsonValueKind.Array)
+        if (TryProp(auction, "cells", out var cells) && cells.ValueKind == JsonValueKind.Array)
         {
             foreach (var cell in cells.EnumerateArray())
             {
                 round.Cells.Add((
-                    cell.TryGetProperty("col", out var c) ? c.GetInt32() : 0,
-                    cell.TryGetProperty("row", out var r) ? r.GetInt32() : 0,
-                    cell.TryGetProperty("quality", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString() : null,
-                    cell.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null,
-                    cell.TryGetProperty("outlineKnown", out var o) && o.ValueKind == JsonValueKind.True));
+                    TryProp(cell, "col", out var c) ? c.GetInt32() : 0,
+                    TryProp(cell, "row", out var r) ? r.GetInt32() : 0,
+                    TryProp(cell, "quality", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString() : null,
+                    TryProp(cell, "type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null,
+                    TryProp(cell, "outlineKnown", out var o) && o.ValueKind == JsonValueKind.True));
             }
         }
 
-        if (root.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+        if (TryProp(root, "items", out var items) && items.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in items.EnumerateArray())
             {

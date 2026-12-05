@@ -102,7 +102,11 @@
     "import_done": "匯入完成，資料庫已更新，感謝投餵。\n\n檔案 {0} 個 · 有效對局 {1} 局 · 條件機率觀測 {2} 條 · 機率表更新 {3} 行",
     "import_skipped": "另有 {0} 個檔案缺少局內資料，已跳過",
     "import_done_status": "匯入完成",
-    "importing": "正在匯入 {0} 個檔案…"
+    "importing": "正在匯入 {0} 個檔案…",
+    "confidence": "揭示率 {0:F0}% · 隱藏 {1} 格 · 可信度 {2}",
+    "confidence_high": "高",
+    "confidence_mid": "中",
+    "confidence_low": "低"
   },
   "settings": {
     "title": "設定",

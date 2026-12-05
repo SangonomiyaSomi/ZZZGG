@@ -676,8 +676,11 @@ public sealed partial class AuctionPage : Page
         {
             WriteIndented = true,
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            // auction 段是 AuctionCapture 类，属性是 PascalCase；统一成 camelCase 便于外部脚本读取
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
         });
-        File.WriteAllText(Path.Combine(dir, $"settle-{stamp}.json"), json, System.Text.Encoding.UTF8);
+        // 不写 BOM：Python 的 json.load 默认不吃 BOM
+        File.WriteAllText(Path.Combine(dir, $"settle-{stamp}.json"), json, new System.Text.UTF8Encoding(false));
 
         snapshot?.Dispose();
         return dir;
@@ -896,6 +899,7 @@ public sealed partial class AuctionPage : Page
                 : null;
 
             var row = new XamlGrid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition
@@ -903,6 +907,18 @@ public sealed partial class AuctionPage : Page
                 Width = new GridLength(1, GridUnitType.Star),
             });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // 最左边标坐标，方便对照游戏画面报「哪一格认错了」
+            var coord = new TextBlock
+            {
+                Text = $"r{item.Row}c{item.Col}",
+                FontSize = 10,
+                FontFamily = new FontFamily("Consolas"),
+                Foreground = Theme.Brush("#6E747C"),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            XamlGrid.SetColumn(coord, 0);
+            row.Children.Add(coord);
 
             var chip = new Border
             {
@@ -912,6 +928,7 @@ public sealed partial class AuctionPage : Page
                 Background = Theme.QualityBrush(item.Quality ?? "?"),
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            XamlGrid.SetColumn(chip, 1);
             row.Children.Add(chip);
 
             var nameText = new TextBlock
@@ -922,7 +939,7 @@ public sealed partial class AuctionPage : Page
                 Foreground = item.ItemId is null ? Theme.Brush("#8A9098") : Theme.TextPrimary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
-            XamlGrid.SetColumn(nameText, 1);
+            XamlGrid.SetColumn(nameText, 2);
             row.Children.Add(nameText);
 
             var valueText = new TextBlock
@@ -932,7 +949,7 @@ public sealed partial class AuctionPage : Page
                 FontFamily = new FontFamily("Consolas"),
                 Foreground = Theme.Brush("#8A9098"),
             };
-            XamlGrid.SetColumn(valueText, 2);
+            XamlGrid.SetColumn(valueText, 3);
             row.Children.Add(valueText);
 
             var cellKey = $"c{item.Col}r{item.Row}";
@@ -969,7 +986,7 @@ public sealed partial class AuctionPage : Page
                 editBox.Focus(FocusState.Programmatic);
                 editBox.SelectAll();
             };
-            XamlGrid.SetColumn(editButton, 3);
+            XamlGrid.SetColumn(editButton, 4);
             row.Children.Add(editButton);
 
             listPanel.Children.Add(row);
@@ -1225,8 +1242,10 @@ public sealed partial class AuctionPage : Page
 
         // 表格里手动填了「各品质件数」，就用蒙特卡洛算出真实的分位数，
         // 替掉上面按 0.55 / 0.8 系数拍出来的保守值和上限
+        // 手填的优先，没填的用识别出来的——之前只把「手填过」的行塞进来，
+        // 于是只填了 S/Z 的时候，C/B/A 的件数被整段丢掉，估值直接偏低。
         var counts = _rarityRows
-            .Where(r => r.ItemsManual && r.Items > 0)
+            .Where(r => r.Items > 0)
             .ToDictionary(r => r.Key, r => r.Items);
         if (counts.Count > 0)
         {
@@ -1889,6 +1908,7 @@ public sealed partial class AuctionPage : Page
         {
             AvgValueEval.Text = "";
             EvalCells.Text = "";
+            ConfidenceText.Text = "";
             return;
         }
 
@@ -1904,6 +1924,18 @@ public sealed partial class AuctionPage : Page
             : "";
 
         EvalCells.Text = string.Format(I18n.T("ui.cells_eval"), totalCells, revealedCells);
+
+        // 揭示率越低，猜的成分越多，估值越不可靠
+        var layout = BoardLayout.Build(scan.Board);
+        var blind = layout.BlindBoxCells;
+        var rate = blind > 0 ? (double)revealedCells / blind : 0;
+        var (label, brush) = rate >= 0.80
+            ? (I18n.T("ui.confidence_high"), Theme.Brush("#5FD38D"))
+            : rate >= 0.50
+                ? (I18n.T("ui.confidence_mid"), Theme.Brush("#E1AA37"))
+                : (I18n.T("ui.confidence_low"), Theme.Brush("#E5484D"));
+        ConfidenceText.Text = string.Format(I18n.T("ui.confidence"), rate * 100, layout.BlindBoxCells - revealedCells, label);
+        ConfidenceText.Foreground = brush;
     }
 
     private async void OnBackClick(object sender, RoutedEventArgs e)
