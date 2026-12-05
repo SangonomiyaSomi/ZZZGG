@@ -100,6 +100,20 @@ public static class ValueModel
         return result;
     }
 
+    /// <summary>
+    /// 场次级校准系数：把「候选池均分」估出来的价格拉回真实水平。
+    /// 数据来源是 9 局真实结算（真实盲盒价值 ÷ 我们当时的估值）：
+    /// 大众 0.17/0.28/0.49/0.37 → 中位 0.33；新贵 1.08/1.00/0.72 → 中位 1.00；富豪 0.71/0.86/0.73 → 中位 0.73。
+    /// 样本很少，只能算先验；每打一局应当用真实价值继续修正它。
+    /// </summary>
+    public static double ModeFactor(string modeId) => modeId switch
+    {
+        "common" => 0.33,
+        "newrich" => 1.00,
+        "rich" => 0.73,
+        _ => 0.75,
+    };
+
     /// <summary>每品质的缩放系数：蒙特卡洛抽样时把池子里的价值按它拉伸/压缩。</summary>
     public static Dictionary<string, double> Scales(IReadOnlyList<Item> pool, string? modeId = null)
     {

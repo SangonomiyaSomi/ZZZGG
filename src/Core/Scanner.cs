@@ -95,7 +95,11 @@ public static class Scanner
 
         // 结算界面每件都是彩色完整图，趁这个机会把「具体是哪一件」认出来，
         // 这是拿到单件级数据的唯一入口（局内只有白剪影，认不出）。
-        if (kind == BoardKind.Settlement) RecognizeItems(bgr, board, pool);
+        if (kind == BoardKind.Settlement)
+        {
+            RecognizeItems(bgr, board, pool);
+            PatchUncoveredCells(bgr, board, qualityHues);
+        }
 
         // 画面必须真的是「一整个盲盒」：
         // ① 游戏里最大藏品是 3×4，出现 5 格以上的块，说明把横幅/光效当成藏品了；
@@ -210,6 +214,60 @@ public static class Scanner
     /// 结算界面逐块做图案匹配。候选池先用「品质 + 轮廓」筛（结算时这两项一定已知），
     /// 通常只剩 2~5 件，比对的代价很小。
     /// </summary>
+    /// <summary>
+    /// 结算界面所有藏品都是完整显示的，不该有「没被任何块覆盖」的格子。
+    /// 出现这种格子说明连通域把它并进了别的块、或尺寸没过 unit 校验，
+    /// 用这一格自己的中心色补一个 1×1，避免它被当成「未揭示」。
+    /// </summary>
+    private static void PatchUncoveredCells(
+        Mat bgr, BoardResult board, Dictionary<string, double> qualityHues)
+    {
+        var covered = new bool[BoardLayout.Rows, BoardLayout.Cols];
+        foreach (var item in board.Items)
+        {
+            for (var r = item.Row; r < item.Row + item.SpanRows; r++)
+                for (var c = item.Col; c < item.Col + item.SpanCols; c++)
+                    if (r >= 0 && r < BoardLayout.Rows && c >= 0 && c < BoardLayout.Cols)
+                        covered[r, c] = true;
+        }
+
+        using var hsv = new Mat();
+        Cv2.CvtColor(bgr, hsv, ColorConversionCodes.BGR2HSV);
+        var grid = board.Grid;
+
+        for (var r = 0; r < BoardLayout.Rows; r++)
+            for (var c = 0; c < BoardLayout.Cols; c++)
+            {
+                if (covered[r, c]) continue;
+                var cx = (int)(grid.X0 + (c + 0.5) * grid.PitchX);
+                var cy = (int)(grid.Y0 + (r + 0.5) * grid.PitchY);
+                if (cx < 1 || cy < 1 || cx >= bgr.Cols - 1 || cy >= bgr.Rows - 1) continue;
+
+                var px = hsv.At<Vec3b>(cy, cx);
+                var sat = px.Item1 / 255.0;
+                var val = px.Item2 / 255.0;
+                if (sat <= 0.35 || val <= 0.25) continue;   // 黑格 / 灰块不补
+
+                var hue = px.Item0 * 2.0;
+                var quality = TileAnalyzer.MatchQuality(hue, qualityHues);
+                if (quality is null) continue;
+
+                var x = (int)(grid.X0 + c * grid.PitchX);
+                var y = (int)(grid.Y0 + r * grid.PitchY);
+                board.Items.Add(new PlacedItem
+                {
+                    Col = c,
+                    Row = r,
+                    SpanCols = 1,
+                    SpanRows = 1,
+                    Quality = quality,
+                    Hue = hue,
+                    OutlineKnown = true,
+                    Bbox = (x, y, (int)grid.PitchX, (int)grid.PitchY),
+                });
+                covered[r, c] = true;
+            }
+    }
     public static void RecognizeItems(Mat bgr, BoardResult board, IReadOnlyList<Item> pool)
     {
         foreach (var item in board.Items)

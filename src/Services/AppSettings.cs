@@ -14,6 +14,10 @@ public sealed class AppSettings
     /// <summary>窗口是否置顶。多显示器下一直置顶会挡住别的窗口，所以默认关。</summary>
     public bool AlwaysOnTop { get; set; }
 
+    /// <summary>盲盒格数区间。全局生效，不随单局重置。</summary>
+    public int MinCells { get; set; } = 96;
+    public int MaxCells { get; set; } = 120;
+
     private static AppSettings? _current;
 
     public static AppSettings Current
