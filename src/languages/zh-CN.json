@@ -86,7 +86,17 @@
     "fix_name_hint": "改对了就填在这里",
     "fix_name_tip": "点笔修改这一件",
     "no_candidates": "这个轮廓+品质下没有藏品",
-    "fix_name": "改"
+    "fix_name": "改",
+    "avg_value_label": "每格平均价值",
+    "avg_value_hint": "所有藏品所占格数，每格平均值多少；不填就按程序算的",
+    "cells_label": "盲盒格数",
+    "min_cells": "最少几格",
+    "max_cells": "最多几格",
+    "user_cells": "你判断总格数",
+    "cells_eval": "评估 {0} 格（已见 {1}）",
+    "eval_hint": "程序：{0}/格",
+    "outline_pick": "点这里手动指定轮廓",
+    "clear_outline": "清除指定"
   },
   "settings": {
     "title": "设置",

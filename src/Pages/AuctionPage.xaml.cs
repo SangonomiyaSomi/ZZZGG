@@ -33,7 +33,11 @@ public sealed partial class AuctionPage : Page
         public bool ValueManual;
         public bool CellsManual;
 
-        public long Avg => Items > 0 ? Value / Items : 0;
+        // 平均单价：手填过就锁定，本局不再按 总值/件数 重算
+        public bool AvgManual;
+        public long AvgManualValue;
+
+        public long Avg => AvgManual ? AvgManualValue : (Items > 0 ? Value / Items : 0);
     }
 
     private readonly List<StatRow> _rarityRows = new();
@@ -54,6 +58,13 @@ public sealed partial class AuctionPage : Page
     private string _filterOutline = "";
     private string _filterKnown = "";
     private readonly Dictionary<string, long> _cellValues = new();
+    // 玩家手改的轮廓（未知轮廓时识别成 1×1，人可以照着虚线框自己判断）
+    private readonly Dictionary<string, (int Cols, int Rows)> _outlineOverrides = new();
+    // 表格下方的四个输入：每格平均价值、最少格数、最多格数、用户觉得的总格数
+    private long? _avgValueInput;
+    private int? _minCellsInput;
+    private int? _maxCellsInput;
+    private int? _userCellsInput;
     private string _settleSignature = "";
     private bool _settleLearned;
     private DateTime? _settleSeenAt;
@@ -63,6 +74,7 @@ public sealed partial class AuctionPage : Page
     private int _settleCells;
     private DateTime _settleCellsAt = DateTime.MinValue;
     private string? _pendingMode;
+    private bool _ready;
     private DateTime _lastOcr = DateTime.MinValue;
     private IReadOnlyList<Item> _pool = Array.Empty<Item>();
     private Dictionary<string, double> _hues = new();
@@ -84,6 +96,7 @@ public sealed partial class AuctionPage : Page
         if (_loaded) return;
         _loaded = true;
         RefreshLabels();
+        _ready = true;
 
         // 调试用：DUKE_TABLE_HINT="C:74:27,B:32:11" = 品质:占格:件数
         var preset = Environment.GetEnvironmentVariable("DUKE_TABLE_HINT");
@@ -157,6 +170,12 @@ public sealed partial class AuctionPage : Page
         RaritySection.Text = I18n.T("ui.rarity");
         TypeSection.Text = I18n.T("ui.type");
         EditHint.Text = I18n.T("ui.edit_hint");
+        AvgValueLabel.Text = I18n.T("ui.avg_value_label");
+        CellsLabel.Text = I18n.T("ui.cells_label");
+        ToolTipService.SetToolTip(AvgValueInput, I18n.T("ui.avg_value_hint"));
+        ToolTipService.SetToolTip(MinCellsInput, I18n.T("ui.min_cells"));
+        ToolTipService.SetToolTip(MaxCellsInput, I18n.T("ui.max_cells"));
+        ToolTipService.SetToolTip(UserCellsInput, I18n.T("ui.user_cells"));
         ColPos.Text = I18n.T("ui.position");
         ColOutline.Text = I18n.T("ui.outline");
         ColQuality.Text = I18n.T("ui.quality");
@@ -457,11 +476,18 @@ public sealed partial class AuctionPage : Page
             row.ItemsManual = false;
             row.ValueManual = false;
             row.CellsManual = false;
+            row.AvgManual = false;
+            row.AvgManualValue = 0;
         }
         _knownCells.Clear();
         _cellValues.Clear();
         _qualityOverrides.Clear();
         _settleCorrections.Clear();
+        _outlineOverrides.Clear();
+        _avgValueInput = null;
+        _minCellsInput = null;
+        _maxCellsInput = null;
+        _userCellsInput = null;
     }
 
     /// <summary>
@@ -703,7 +729,6 @@ public sealed partial class AuctionPage : Page
         };
         var saveEdit = new Button { Content = I18n.T("ui.save"), FontSize = 11, MinWidth = 0 };
         var cancelEdit = new Button { Content = I18n.T("ui.cancel"), FontSize = 11, MinWidth = 0 };
-        var catalogButton = new Button { Content = I18n.T("ui.catalog_title"), FontSize = 11, MinWidth = 0 };
         var correctionRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -714,7 +739,6 @@ public sealed partial class AuctionPage : Page
         correctionRow.Children.Add(editBox);
         correctionRow.Children.Add(saveEdit);
         correctionRow.Children.Add(cancelEdit);
-        correctionRow.Children.Add(catalogButton);
 
         // 点「图鉴」展开这一格（同品质同轮廓）的全部候选，照着点就能填对名字
         var candidateList = new StackPanel { Spacing = 1 };
@@ -847,50 +871,6 @@ public sealed partial class AuctionPage : Page
         {
             correctionRow.Visibility = Visibility.Collapsed;
             pendingKey = null;
-        };
-        catalogButton.Click += (_, _) =>
-        {
-            if (pendingItem is null) return;
-            candidateList.Children.Clear();
-            var quality = pendingItem.Quality;
-            var same = _pool
-                .Where(p => (quality is null || p.Quality == quality)
-                            && p.Width == pendingItem.SpanCols
-                            && p.Height == pendingItem.SpanRows)
-                .OrderBy(p => p.Value)
-                .ToList();
-            if (same.Count == 0)
-            {
-                candidateList.Children.Add(new TextBlock
-                {
-                    Text = I18n.T("ui.no_candidates"),
-                    FontSize = 11,
-                    Foreground = Theme.TextSecondary,
-                });
-            }
-            foreach (var cand in same)
-            {
-                var pick = new Button
-                {
-                    Content = $"{cand.Name}   {cand.Value:N0}",
-                    FontSize = 11,
-                    MinHeight = 0,
-                    Padding = new Thickness(8, 2, 8, 2),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Background = Theme.Brush("#1B1F26"),
-                    Foreground = Theme.TextPrimary,
-                    BorderThickness = new Thickness(0),
-                    CornerRadius = new CornerRadius(3),
-                };
-                pick.Click += (_, _) =>
-                {
-                    editBox.Text = cand.Name;
-                    candidateScroll.Visibility = Visibility.Collapsed;
-                };
-                candidateList.Children.Add(pick);
-            }
-            candidateScroll.Visibility = Visibility.Visible;
         };
         panel.Children.Add(correctionRow);
         panel.Children.Add(candidateScroll);
@@ -1061,6 +1041,25 @@ public sealed partial class AuctionPage : Page
         var baseValue = sum > 0 ? sum : fallback;
         var final = tableValue > 0 ? Math.Max(baseValue, tableValue) : baseValue;
 
+        // 玩家在表格下方填了「每格平均价值」——这是他从竞价信息里看出来的硬数据，
+        // 乘上（他自己判断的，或程序估计的）总格数就直接当整箱估值
+        if (_avgValueInput is { } perCellValue)
+        {
+            var totalCells = _userCellsInput
+                             ?? Math.Max(_minCellsInput ?? 0, _maxCellsInput ?? 0);
+            if (totalCells <= 0)
+            {
+                var revealed = scan.Board.Items.Sum(i => i.AreaCells);
+                totalCells = revealed + (_lastTable?.InferredCells ?? 0);
+            }
+            if (totalCells > 0)
+            {
+                final = (double)perCellValue * totalCells;
+                conservative = final * 0.75;
+                cap = final * 1.25;
+            }
+        }
+
         // 表格里填了占格/价值，就把「没揭示的格子里还藏着多少高级藏品」也估进来
         var hints = _rarityRows
             .Where(r => r.Cells is > 0 || r.Value is > 0)
@@ -1154,6 +1153,9 @@ public sealed partial class AuctionPage : Page
         FilterSummary.Text = string.Format(I18n.T("ui.filter_summary"), visible.Count, ordered.Count);
         FilterSum.Text = $"Σ {visibleSum:N0}";
 
+        // 表格下方那两行的「程序评估」跟着刷新
+        UpdateCellSummary(scan, scan.Expected);
+
         foreach (var row in visible)
         {
             var item = row.Item;
@@ -1174,14 +1176,21 @@ public sealed partial class AuctionPage : Page
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
+            // 轮廓未知时点一下可以自己指定 —— 游戏只给 1×1 虚线格，玩家能看出真实尺寸
+            var sizeKey = $"c{item.Col}r{item.Row}";
+            var overridden = _outlineOverrides.TryGetValue(sizeKey, out var fixedSize);
             var size = new TextBlock
             {
-                Text = item.OutlineKnown ? $"{item.SpanCols}x{item.SpanRows}" : $"{item.SpanCols}x{item.SpanRows}",
+                Text = overridden
+                    ? $"{fixedSize.Cols}x{fixedSize.Rows}"
+                    : $"{item.SpanCols}x{item.SpanRows}",
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 11,
-                Foreground = Theme.TextPrimary,
+                Foreground = overridden || !item.OutlineKnown ? Theme.AccentBrush : Theme.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            ToolTipService.SetToolTip(size, I18n.T("ui.outline_pick"));
+            size.Tapped += (_, _) => PickOutline(sizeKey, item, scan, size);
 
             var badge = new Border
             {
@@ -1479,10 +1488,19 @@ public sealed partial class AuctionPage : Page
         XamlGrid.SetColumn(labelPanel, 0);
         grid.Children.Add(labelPanel);
 
-        AddCell(grid, 1, row.Items > 0 ? row.Items.ToString() : I18n.T("ui.unknown"), row, "items");
-        AddCell(grid, 2, row.Value > 0 ? row.Value.ToString("N0") : I18n.T("ui.unknown"), row, "value");
-        AddCell(grid, 3, row.Avg > 0 ? row.Avg.ToString("N0") : I18n.T("ui.unknown"), row, "avg");
-        AddCell(grid, 4, row.Cells > 0 ? row.Cells.ToString() : I18n.T("ui.unknown"), row, "cells");
+        // 未知（从没填过）才显示 ???；玩家手填的 0 是「确实一个都没有」，要原样显示
+        AddCell(grid, 1,
+            row.Items > 0 || row.ItemsManual ? row.Items.ToString() : I18n.T("ui.unknown"),
+            row, "items", row.ItemsManual);
+        AddCell(grid, 2,
+            row.Value > 0 || row.ValueManual ? row.Value.ToString("N0") : I18n.T("ui.unknown"),
+            row, "value", row.ValueManual);
+        AddCell(grid, 3,
+            row.Avg > 0 || row.AvgManual ? row.Avg.ToString("N0") : I18n.T("ui.unknown"),
+            row, "avg", row.AvgManual);
+        AddCell(grid, 4,
+            row.Cells > 0 || row.CellsManual ? row.Cells.ToString() : I18n.T("ui.unknown"),
+            row, "cells", row.CellsManual);
 
         return grid;
     }
@@ -1508,14 +1526,15 @@ public sealed partial class AuctionPage : Page
         }
     }
 
-    private void AddCell(XamlGrid grid, int column, string text, StatRow row, string field)
+    private void AddCell(XamlGrid grid, int column, string text, StatRow row, string field, bool manual = false)
     {
         var tb = new TextBlock
         {
             Text = text,
             FontFamily = new FontFamily("Consolas"),
             FontSize = 12,
-            Foreground = Theme.TextPrimary,
+            // 玩家自己填的用强调色标出来，跟识别出来的分开
+            Foreground = manual ? Theme.AccentBrush : Theme.TextPrimary,
             TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -1527,12 +1546,11 @@ public sealed partial class AuctionPage : Page
 
     private async Task EditCell(StatRow row, string field, XamlGrid grid, TextBlock host)
     {
-        if (field == "avg") return;
-
         var current = field switch
         {
             "items" => row.Items.ToString(),
             "value" => row.Value.ToString(),
+            "avg" => row.Avg.ToString(),
             _ => row.Cells.ToString(),
         };
 
@@ -1607,6 +1625,10 @@ public sealed partial class AuctionPage : Page
                 row.Value = number;
                 row.ValueManual = true;
                 break;
+            case "avg":
+                row.AvgManualValue = number;
+                row.AvgManual = true;
+                break;
             default:
                 row.Cells = (int)number;
                 row.CellsManual = true;
@@ -1624,9 +1646,118 @@ public sealed partial class AuctionPage : Page
             ExpectedValue.Text = tableValue.ToString("N0");
             StatusText.Text = I18n.T("ui.weighted_hint");
         }
+
+        UpdateCellSummary(_lastScan, _lastScan?.Expected ?? 0);
     }
 
     private static string TypeLabel(string key) => I18n.T("ui.type_" + key) is var t && t.StartsWith("ui.") ? key : t;
+
+    /// <summary>表格下方四个输入框的公共入口。只记值，重算交给 UpdateTotalsOnly。</summary>
+    private void OnCellInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_ready) return;
+
+        _avgValueInput = ParseLong(AvgValueInput.Text);
+        _minCellsInput = ParseInt(MinCellsInput.Text);
+        _maxCellsInput = ParseInt(MaxCellsInput.Text);
+        _userCellsInput = ParseInt(UserCellsInput.Text);
+
+        var manual = _avgValueInput.HasValue || _userCellsInput.HasValue
+                     || _minCellsInput.HasValue || _maxCellsInput.HasValue;
+        AvgValueInput.Foreground = _avgValueInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
+        MinCellsInput.Foreground = _minCellsInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
+        MaxCellsInput.Foreground = _maxCellsInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
+        UserCellsInput.Foreground = _userCellsInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
+
+        if (manual) UpdateTotalsOnly();
+    }
+
+    private static long? ParseLong(string text)
+        => long.TryParse(text.Trim(), out var v) && v >= 0 ? v : null;
+
+    private static int? ParseInt(string text)
+        => int.TryParse(text.Trim(), out var v) && v >= 0 ? v : null;
+
+    /// <summary>点轮廓列手动指定尺寸（游戏里未知轮廓只画一个 1×1 虚线格，人眼能看出真实大小）。</summary>
+    private void PickOutline(string key, PlacedItem item, ScanResult scan, FrameworkElement anchor)
+    {
+        var flyout = new MenuFlyout();
+        foreach (var text in OutlineSizes)
+        {
+            var parts = text.Split('x');
+            if (parts.Length != 2) continue;
+            var cols = int.Parse(parts[0]);
+            var rows = int.Parse(parts[1]);
+
+            var child = new MenuFlyoutItem { Text = text };
+            child.Click += (_, _) =>
+            {
+                _outlineOverrides[key] = (cols, rows);
+                ApplyOutlineOverrides(scan);
+                RefreshKnown(scan);
+            };
+            flyout.Items.Add(child);
+        }
+
+        if (_outlineOverrides.ContainsKey(key))
+        {
+            var clear = new MenuFlyoutItem { Text = I18n.T("ui.clear_outline") };
+            clear.Click += (_, _) =>
+            {
+                _outlineOverrides.Remove(key);
+                ApplyOutlineOverrides(scan);
+                RefreshKnown(scan);
+            };
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            flyout.Items.Add(clear);
+        }
+
+        flyout.ShowAt(anchor);
+    }
+
+    /// <summary>把手选轮廓写回板面数据，并按新尺寸重算候选池与单价。</summary>
+    private void ApplyOutlineOverrides(ScanResult scan)
+    {
+        var poolList = _pool.ToList();
+        for (var i = 0; i < scan.Board.Items.Count; i++)
+        {
+            var item = scan.Board.Items[i];
+            if (_outlineOverrides.TryGetValue($"c{item.Col}r{item.Row}", out var size))
+            {
+                item.SpanCols = size.Cols;
+                item.SpanRows = size.Rows;
+                item.OutlineKnown = true;
+            }
+            scan.Estimates[i] = Valuation.EstimateFor(poolList, Scanner.ToObservation(item), _valueScale);
+        }
+    }
+
+    /// <summary>把「程序评估」的两个数字刷新到界面：每格平均价值、估计总格数。</summary>
+    private void UpdateCellSummary(ScanResult? scan, double expected)
+    {
+        if (scan is null)
+        {
+            AvgValueEval.Text = "";
+            EvalCells.Text = "";
+            return;
+        }
+
+        var revealedCells = scan.Board.Items.Sum(i => i.AreaCells);
+        var inferred = _lastTable?.InferredCells ?? 0;
+        var totalCells = Math.Max(revealedCells + inferred, _userCellsInput ?? 0);
+
+        // 每格平均价值：整箱期望 ÷ 总格数，玩家填了就用玩家的
+        var perCell = totalCells > 0 ? expected / totalCells : 0;
+        var shown = _avgValueInput ?? (long)Math.Round(perCell);
+        AvgValueEval.Text = _avgValueInput.HasValue
+            ? string.Format(I18n.T("ui.eval_hint"), perCell.ToString("N0"))
+            : "";
+
+        EvalCells.Text = string.Format(I18n.T("ui.cells_eval"), totalCells, revealedCells);
+        MinCellsInput.PlaceholderText = I18n.T("ui.min_cells");
+        MaxCellsInput.PlaceholderText = I18n.T("ui.max_cells");
+        UserCellsInput.PlaceholderText = I18n.T("ui.user_cells");
+    }
 
     private async void OnBackClick(object sender, RoutedEventArgs e)
     {
