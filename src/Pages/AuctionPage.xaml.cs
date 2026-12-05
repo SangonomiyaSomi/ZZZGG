@@ -540,6 +540,18 @@ public sealed partial class AuctionPage : Page
         if (boxValue is { } observedValue)
             stats.RecordObservation(stats.Mode, counts, observedValue);
 
+        // 每局学完自动归档一份（不依赖用户点「导出」），以后打包/换版本都不会丢
+        try
+        {
+            var autoSnapshot = frame?.Clone();
+            ExportSettlement(
+                scan, autoSnapshot, _settleCorrections, _lastCapture, boxValue, winnerCost, "history");
+        }
+        catch
+        {
+            // 归档失败不影响学习
+        }
+
         try
         {
             _valueScale = BuildScale(StatsData.Current.Mode);
@@ -628,7 +640,20 @@ public sealed partial class AuctionPage : Page
         long? boxValue,
         long? winnerCost)
     {
-        var dir = Path.Combine(AppPaths.DataDir, "exports");
+        return ExportSettlement(scan, snapshot, corrections, auction, boxValue, winnerCost, "exports");
+    }
+
+    /// <summary>写一份结算快照（png + json）。folder 是 data 下的子目录名。</summary>
+    private static string ExportSettlement(
+        ScanResult scan,
+        Mat? snapshot,
+        IReadOnlyDictionary<string, string> corrections,
+        AuctionCapture? auction,
+        long? boxValue,
+        long? winnerCost,
+        string folder)
+    {
+        var dir = Path.Combine(AppPaths.DataDir, folder);
         Directory.CreateDirectory(dir);
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
 
