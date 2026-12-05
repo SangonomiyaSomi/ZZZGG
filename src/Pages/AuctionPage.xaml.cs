@@ -172,6 +172,7 @@ public sealed partial class AuctionPage : Page
     private readonly Dictionary<string, string> _qualityOverrides = new();
     // 结算弹窗里玩家手动改对的藏品名（本局有效，导出时带上）
     private readonly Dictionary<string, string> _settleCorrections = new();
+    private readonly Dictionary<string, string> _settleQualityFixes = new();
     private string _filterQuality = "";
     private string _filterOutline = "";
     private string _filterKnown = "";
@@ -545,7 +546,7 @@ public sealed partial class AuctionPage : Page
         {
             var autoSnapshot = frame?.Clone();
             ExportSettlement(
-                scan, autoSnapshot, _settleCorrections, _lastCapture, boxValue, winnerCost, "history");
+                scan, autoSnapshot, _settleCorrections, _settleQualityFixes, _lastCapture, boxValue, winnerCost, "history");
         }
         catch
         {
@@ -623,6 +624,7 @@ public sealed partial class AuctionPage : Page
         _cellValues.Clear();
         _qualityOverrides.Clear();
         _settleCorrections.Clear();
+        _settleQualityFixes.Clear();
         _outlineOverrides.Clear();
         _avgValueInput = null;
         _userCellsInput = null;
@@ -636,11 +638,12 @@ public sealed partial class AuctionPage : Page
         ScanResult scan,
         Mat? snapshot,
         IReadOnlyDictionary<string, string> corrections,
+        IReadOnlyDictionary<string, string> qualityFixes,
         AuctionCapture? auction,
         long? boxValue,
         long? winnerCost)
     {
-        return ExportSettlement(scan, snapshot, corrections, auction, boxValue, winnerCost, "exports");
+        return ExportSettlement(scan, snapshot, corrections, qualityFixes, auction, boxValue, winnerCost, "exports");
     }
 
     /// <summary>写一份结算快照（png + json）。folder 是 data 下的子目录名。</summary>
@@ -648,6 +651,7 @@ public sealed partial class AuctionPage : Page
         ScanResult scan,
         Mat? snapshot,
         IReadOnlyDictionary<string, string> corrections,
+        IReadOnlyDictionary<string, string> qualityFixes,
         AuctionCapture? auction,
         long? boxValue,
         long? winnerCost,
@@ -689,6 +693,7 @@ public sealed partial class AuctionPage : Page
                 itemName = i.ItemName,
                 score = Math.Round(i.ItemScore, 4),
                 correctedName = corrections.TryGetValue($"c{i.Col}r{i.Row}", out var fix) ? fix : null,
+                correctedQuality = qualityFixes.TryGetValue($"c{i.Col}r{i.Row}", out var fixQ) ? fixQ : null,
                 bbox = new { x = i.Bbox.X, y = i.Bbox.Y, w = i.Bbox.W, h = i.Bbox.H },
             }).ToList(),
             boxValue,
@@ -956,6 +961,35 @@ public sealed partial class AuctionPage : Page
             XamlGrid.SetColumn(chip, 1);
             row.Children.Add(chip);
 
+            // 点色块改品质（本局有效，会写进导出文件供学习）
+            var chipKey = $"c{item.Col}r{item.Row}";
+            chip.Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                var fly = new MenuFlyout();
+                foreach (var code in new[] { "C", "B", "A", "S", "Z" })
+                {
+                    var mi = new MenuFlyoutItem
+                    {
+                        Text = code,
+                        Icon = new FontIcon
+                        {
+                            Glyph = "\u25A0",
+                            Foreground = Theme.QualityBrush(code),
+                            FontSize = 12,
+                        },
+                    };
+                    mi.Click += (_, _) =>
+                    {
+                        _settleQualityFixes[chipKey] = code;
+                        chip.Background = Theme.QualityBrush(code);
+                    };
+                    fly.Items.Add(mi);
+                }
+                fly.ShowAt(chip);
+            };
+            ToolTipService.SetToolTip(chip, I18n.T("ui.pick_quality"));
+
             var nameText = new TextBlock
             {
                 Text = $"{item.SpanCols}×{item.SpanRows}  " +
@@ -985,22 +1019,10 @@ public sealed partial class AuctionPage : Page
                 nameText.Foreground = Theme.AccentBrush;
             }
 
-            var editButton = new Button
+            // 点名称改名字（代替原来的「改」按钮）
+            nameText.Tapped += (_, e) =>
             {
-                Content = I18n.T("ui.fix_name"),
-                FontSize = 10,
-                Padding = new Thickness(4, 0, 4, 0),
-                MinWidth = 0,
-                MinHeight = 0,
-                Height = 17,
-                VerticalAlignment = VerticalAlignment.Center,
-                Background = Theme.Brush("#252A32"),
-                Foreground = Theme.TextSecondary,
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(4),
-            };
-            editButton.Click += (_, _) =>
-            {
+                e.Handled = true;
                 pendingKey = cellKey;
                 pendingItem = item;
                 editBox.Text = _settleCorrections.TryGetValue(cellKey, out var fixedName)
@@ -1011,8 +1033,7 @@ public sealed partial class AuctionPage : Page
                 editBox.Focus(FocusState.Programmatic);
                 editBox.SelectAll();
             };
-            XamlGrid.SetColumn(editButton, 4);
-            row.Children.Add(editButton);
+            ToolTipService.SetToolTip(nameText, I18n.T("ui.fix_name_hint"));
 
             listPanel.Children.Add(row);
         }
@@ -1101,7 +1122,7 @@ public sealed partial class AuctionPage : Page
         {
             try
             {
-                var path = ExportSettlement(scan, snapshot, _settleCorrections, _lastCapture, boxValue, winnerCost);
+                var path = ExportSettlement(scan, snapshot, _settleCorrections, _settleQualityFixes, _lastCapture, boxValue, winnerCost);
                 hint.Text = I18n.T("ui.exported", path);
                 hint.Foreground = Theme.AccentBrush;
             }
