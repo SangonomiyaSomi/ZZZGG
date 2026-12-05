@@ -5,11 +5,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>CoreTest</RootNamespace>
+    <TargetPlatformVersion>10.0.19041.0</TargetPlatformVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 直接链接 WinUI 项目里的 Core 源码，保证测的就是正在用的那份。
-         ValuationReader 依赖 WinRT OCR，控制台测试用不到，排除。 -->
+    <!-- 直接链接 WinUI 项目里的 Core 源码，保证测的就是正在用的那份。 -->
     <Compile Include="..\..\src\Core\*.cs" LinkBase="Core" />
     <Compile Include="..\..\src\Services\AppPaths.cs" LinkBase="Services" />
     <Compile Include="..\..\src\Services\StatsData.cs" LinkBase="Services" />

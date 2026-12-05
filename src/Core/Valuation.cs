@@ -137,11 +137,17 @@ public static class Valuation
 
     /// <summary>整箱期望 / 保守值（各块 30% 分位之和）/ 建议上限。</summary>
     public static (double Expected, double Conservative, double BidCap) Advice(
-        IReadOnlyList<Estimate> estimates, double safety = 0.8)
+        IReadOnlyList<Estimate> estimates, double capFactor = 1.25)
     {
         var expected = estimates.Sum(e => e.Expected);
         var conservative = estimates.Sum(e => e.Candidates.Count == 0 ? 0 : e.ValueAt(0.30));
-        return (expected, conservative, expected * safety);
+
+        // 保守档不该超过期望；上限档是「运气好时能值多少」，所以是期望的倍数
+        conservative = Math.Min(conservative, expected);
+        var cap = expected * capFactor;
+
+        // 学习出来的缩放系数万一带出负值，别让它漏到界面上
+        return (Math.Max(0, expected), Math.Max(0, conservative), Math.Max(0, cap));
     }
 
     public static int CountUniform(IEnumerable<Estimate> estimates) => estimates.Count(e => e.Uniform);

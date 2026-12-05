@@ -46,7 +46,125 @@ public sealed partial class AuctionPage : Page
     private string _signature = "";
     private ScanResult? _lastScan;
     private TableEstimator.Result? _lastTable;
+    private AuctionCapture? _lastCapture;
+
+    /// <summary>把一帧识别结果压成可序列化的快照。</summary>
+    private AuctionCapture Capture(ScanResult scan, (long Low, long High)? reference)
+    {
+        var layout = BoardLayout.Build(scan.Board);
+        var capture = new AuctionCapture
+        {
+            CapturedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+            Mode = StatsData.Current.Mode,
+            RefLow = reference?.Low,
+            RefHigh = reference?.High,
+            Items = scan.Board.Items.Count,
+            KnownCells = layout.KnownCells,
+            HiddenCells = layout.HiddenCells,
+            BlindBoxCells = layout.BlindBoxCells,
+            Expected = scan.Expected,
+            Conservative = scan.Conservative,
+            Cap = scan.BidCap,
+        };
+        for (var i = 0; i < scan.Board.Items.Count; i++)
+        {
+            var item = scan.Board.Items[i];
+            var expected = i < scan.Estimates.Count ? scan.Estimates[i].Expected : 0;
+            capture.Cells.Add(new CapturedCell
+            {
+                Col = item.Col,
+                Row = item.Row,
+                SpanCols = item.SpanCols,
+                SpanRows = item.SpanRows,
+                Quality = item.Quality,
+                Type = item.Type,
+                Hue = item.Hue is { } hue ? Math.Round(hue, 1) : null,
+                OutlineKnown = item.OutlineKnown,
+                ItemId = item.ItemId,
+                ItemName = item.ItemName,
+                Score = Math.Round(item.ItemScore, 4),
+                Expected = Math.Round(expected, 0),
+            });
+        }
+        foreach (var row in _rarityRows.Concat(_typeRows))
+        {
+            capture.Table.Add(new CapturedStat
+            {
+                Key = row.Key,
+                Items = row.Items,
+                Value = row.Value,
+                Cells = row.Cells,
+                ItemsManual = row.ItemsManual,
+                ValueManual = row.ValueManual,
+                CellsManual = row.CellsManual,
+            });
+        }
+        capture.PerCellAvg = _avgValueInput;
+        capture.UserCells = _userCellsInput;
+        capture.MinCells = _minCellsInput ?? 96;
+        capture.MaxCells = _maxCellsInput ?? 120;
+        return capture;
+    }
+
+    /// <summary>局内最后一块稳定板面的快照（结算一出来画面就不可靠了）。</summary>
+    private sealed class AuctionCapture
+    {
+        public string CapturedAt { get; set; } = "";
+        public string Mode { get; set; } = "";
+        public long? RefLow { get; set; }
+        public long? RefHigh { get; set; }
+        public int Items { get; set; }
+        public int KnownCells { get; set; }
+        public int HiddenCells { get; set; }
+        public int BlindBoxCells { get; set; }
+        public double Expected { get; set; }
+        public double Conservative { get; set; }
+        public double Cap { get; set; }
+        public long? PerCellAvg { get; set; }
+        public int? UserCells { get; set; }
+        public int MinCells { get; set; }
+        public int MaxCells { get; set; }
+        public List<CapturedCell> Cells { get; set; } = new();
+        public List<CapturedStat> Table { get; set; } = new();
+    }
+
+    private sealed class CapturedCell
+    {
+        public int Col { get; set; }
+        public int Row { get; set; }
+        public int SpanCols { get; set; }
+        public int SpanRows { get; set; }
+        public string? Quality { get; set; }
+        public string? Type { get; set; }
+        public double? Hue { get; set; }
+        public bool OutlineKnown { get; set; }
+        public int? ItemId { get; set; }
+        public string? ItemName { get; set; }
+        public double Score { get; set; }
+        public double Expected { get; set; }
+        public string? CorrectedName { get; set; }
+    }
+
+    private sealed class CapturedStat
+    {
+        public string Key { get; set; } = "";
+        public int? Items { get; set; }
+        public long? Value { get; set; }
+        public int? Cells { get; set; }
+        public bool ItemsManual { get; set; }
+        public bool ValueManual { get; set; }
+        public bool CellsManual { get; set; }
+    }
     private MonteCarlo.Result? _lastMonteCarlo;
+    /// <summary>
+    /// 场次级校准：ModeFactor 是实测的「真实价值 ÷ 候选池均分估值」，
+    /// 直接乘到每个格子的期望上。学过有效单价时再叠一层品质缩放。
+    /// </summary>
+    private static Dictionary<string, double> BuildScale(string modeId)
+    {
+        var factor = ValueModel.ModeFactor(modeId);
+        return ValueModel.Qualities.ToDictionary(q => q, _ => factor);
+    }
     private Dictionary<string, double> _valueScale = new();
 
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
@@ -96,6 +214,11 @@ public sealed partial class AuctionPage : Page
         if (_loaded) return;
         _loaded = true;
         RefreshLabels();
+
+        // 最少/最多格数是全局的，从设置里带出来
+        var set = AppSettings.Current;
+        MinCellsInput.Text = set.MinCells.ToString();
+        MaxCellsInput.Text = set.MaxCells.ToString();
         _ready = true;
 
         // 调试用：DUKE_TABLE_HINT="C:74:27,B:32:11" = 品质:占格:件数
@@ -121,7 +244,7 @@ public sealed partial class AuctionPage : Page
         // 用已积累的实战数据反解各品质有效单价（局数少时会自动缩回全库均值）
         try
         {
-            _valueScale = ValueModel.Scales(_pool.ToList(), StatsData.Current.Mode);
+            _valueScale = BuildScale(StatsData.Current.Mode);
         }
         catch
         {
@@ -172,6 +295,9 @@ public sealed partial class AuctionPage : Page
         EditHint.Text = I18n.T("ui.edit_hint");
         AvgValueLabel.Text = I18n.T("ui.avg_value_label");
         CellsLabel.Text = I18n.T("ui.cells_label");
+        MinCellsLabel.Text = I18n.T("ui.min_cells");
+        MaxCellsLabel.Text = I18n.T("ui.max_cells");
+        UserCellsLabel.Text = I18n.T("ui.user_cells");
         ToolTipService.SetToolTip(AvgValueInput, I18n.T("ui.avg_value_hint"));
         ToolTipService.SetToolTip(MinCellsInput, I18n.T("ui.min_cells"));
         ToolTipService.SetToolTip(MaxCellsInput, I18n.T("ui.max_cells"));
@@ -367,6 +493,8 @@ public sealed partial class AuctionPage : Page
                                 _signature = sig;
                                 var captured = scan;
                                 var value = valuation;
+                                // 最后一块稳定板面留档：结算弹出来画面就变了，导出要靠它
+                                _lastCapture = Capture(captured, value);
                                 DispatcherQueue.TryEnqueue(() => Render(captured, value));
                             }
                             else if (valuation is { } fresh)
@@ -414,7 +542,7 @@ public sealed partial class AuctionPage : Page
 
         try
         {
-            _valueScale = ValueModel.Scales(_pool.ToList(), StatsData.Current.Mode);
+            _valueScale = BuildScale(StatsData.Current.Mode);
         }
         catch
         {
@@ -485,15 +613,18 @@ public sealed partial class AuctionPage : Page
         _settleCorrections.Clear();
         _outlineOverrides.Clear();
         _avgValueInput = null;
-        _minCellsInput = null;
-        _maxCellsInput = null;
         _userCellsInput = null;
+        // 最少/最多格数是全局设定，不跟着单局清
     }
 
     /// <summary>
     /// 把这一局的截图和逐块识别结果写进 data\exports\，方便离线比对调算法。
     /// </summary>
-    private static string ExportSettlement(ScanResult scan, Mat? snapshot, IReadOnlyDictionary<string, string> corrections)
+    private static string ExportSettlement(
+        ScanResult scan,
+        Mat? snapshot,
+        IReadOnlyDictionary<string, string> corrections,
+        AuctionCapture? auction)
     {
         var dir = Path.Combine(AppPaths.DataDir, "exports");
         Directory.CreateDirectory(dir);
@@ -533,6 +664,7 @@ public sealed partial class AuctionPage : Page
                 correctedName = corrections.TryGetValue($"c{i.Col}r{i.Row}", out var fix) ? fix : null,
                 bbox = new { x = i.Bbox.X, y = i.Bbox.Y, w = i.Bbox.W, h = i.Bbox.H },
             }).ToList(),
+            auction,
         };
 
         var json = System.Text.Json.JsonSerializer.Serialize(payload, new System.Text.Json.JsonSerializerOptions
@@ -922,7 +1054,7 @@ public sealed partial class AuctionPage : Page
         {
             try
             {
-                var path = ExportSettlement(scan, snapshot, _settleCorrections);
+                var path = ExportSettlement(scan, snapshot, _settleCorrections, _lastCapture);
                 hint.Text = I18n.T("ui.exported", path);
                 hint.Foreground = Theme.AccentBrush;
             }
@@ -974,7 +1106,7 @@ public sealed partial class AuctionPage : Page
         var estimates = scan.Board.Items
             .Select(i => Valuation.EstimateFor(poolList, Scanner.ToObservation(i), _valueScale))
             .ToList();
-        var advice = Valuation.Advice(estimates, 0.8);
+        var advice = Valuation.Advice(estimates);
 
         var expected = advice.Expected;
         var conservative = advice.Conservative;
@@ -1083,7 +1215,7 @@ public sealed partial class AuctionPage : Page
             var delta = sum - estimate.RevealedValue;
             final = estimate.Expected + delta;
             conservative = estimate.Conservative + delta;
-            cap = final * 0.8;
+            cap = final * 1.25;
         }
 
         // 表格里手动填了「各品质件数」，就用蒙特卡洛算出真实的分位数，
@@ -1112,6 +1244,10 @@ public sealed partial class AuctionPage : Page
         }
 
         ExpectedValue.Text = final.ToString("N0");
+        // 三档必须单调：保守 ≤ 期望 ≤ 上限，且都不为负
+        final = Math.Max(0, final);
+        conservative = Math.Max(0, Math.Min(conservative, final));
+        cap = Math.Max(cap, final);
         return (final, conservative, cap);
     }
 
@@ -1534,7 +1670,7 @@ public sealed partial class AuctionPage : Page
             FontFamily = new FontFamily("Consolas"),
             FontSize = 12,
             // 玩家自己填的用强调色标出来，跟识别出来的分开
-            Foreground = manual ? Theme.AccentBrush : Theme.TextPrimary,
+            Foreground = manual ? Theme.Brush("#7FB0E0") : Theme.TextPrimary,
             TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -1662,12 +1798,21 @@ public sealed partial class AuctionPage : Page
         _maxCellsInput = ParseInt(MaxCellsInput.Text);
         _userCellsInput = ParseInt(UserCellsInput.Text);
 
+        // 最少/最多写回设置，下一局还认这两个数
+        if (_minCellsInput is { } minValue && minValue != AppSettings.Current.MinCells
+            || _maxCellsInput is { } maxValue && maxValue != AppSettings.Current.MaxCells)
+        {
+            if (_minCellsInput is { } minCells) AppSettings.Current.MinCells = minCells;
+            if (_maxCellsInput is { } maxCells) AppSettings.Current.MaxCells = maxCells;
+            AppSettings.Current.Save();
+        }
+
         var manual = _avgValueInput.HasValue || _userCellsInput.HasValue
                      || _minCellsInput.HasValue || _maxCellsInput.HasValue;
-        AvgValueInput.Foreground = _avgValueInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
-        MinCellsInput.Foreground = _minCellsInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
-        MaxCellsInput.Foreground = _maxCellsInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
-        UserCellsInput.Foreground = _userCellsInput.HasValue ? Theme.AccentBrush : Theme.TextPrimary;
+        AvgValueInput.Foreground = _avgValueInput.HasValue ? Theme.Brush("#7FB0E0") : Theme.TextPrimary;
+        MinCellsInput.Foreground = _minCellsInput.HasValue ? Theme.Brush("#7FB0E0") : Theme.TextPrimary;
+        MaxCellsInput.Foreground = _maxCellsInput.HasValue ? Theme.Brush("#7FB0E0") : Theme.TextPrimary;
+        UserCellsInput.Foreground = _userCellsInput.HasValue ? Theme.Brush("#7FB0E0") : Theme.TextPrimary;
 
         if (manual) UpdateTotalsOnly();
     }
@@ -1754,9 +1899,6 @@ public sealed partial class AuctionPage : Page
             : "";
 
         EvalCells.Text = string.Format(I18n.T("ui.cells_eval"), totalCells, revealedCells);
-        MinCellsInput.PlaceholderText = I18n.T("ui.min_cells");
-        MaxCellsInput.PlaceholderText = I18n.T("ui.max_cells");
-        UserCellsInput.PlaceholderText = I18n.T("ui.user_cells");
     }
 
     private async void OnBackClick(object sender, RoutedEventArgs e)

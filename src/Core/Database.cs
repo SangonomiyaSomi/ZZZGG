@@ -46,7 +46,7 @@ public static class Database
     {
         const string sql = """
             SELECT AuctionId, ItemName, VariantLabel, QualityCode, CategoryName,
-                   WidthCells, HeightCells, ItemValue, DropRate, ImageFile
+                   WidthCells, HeightCells, ItemValue, ImageFile
             FROM tbCollection
             ORDER BY QualityCode, ItemValue DESC
             """;
@@ -68,8 +68,9 @@ public static class Database
                 Width = reader.IsDBNull(5) ? 0 : Convert.ToInt32(reader.GetValue(5)),
                 Height = reader.IsDBNull(6) ? 0 : Convert.ToInt32(reader.GetValue(6)),
                 Value = reader.IsDBNull(7) ? 0 : Convert.ToDouble(reader.GetValue(7)),
-                DropRate = reader.IsDBNull(8) ? 0 : Convert.ToDouble(reader.GetValue(8)),
-                ImageFile = reader.IsDBNull(9) ? "" : reader.GetString(9).Trim(),
+                // 爆率不再存在 tbCollection 里：三种场各有一张 ProbabilityN 表
+                DropRate = 0,
+                ImageFile = reader.IsDBNull(8) ? "" : reader.GetString(8).Trim(),
             });
         }
         return items;

@@ -211,26 +211,35 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="CellsLabel" FontSize="10" Foreground="#8A9098"
                                    VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBox Grid.Column="1" x:Name="MinCellsInput" Width="52" Height="22" PlaceholderText="最少"
+                        <TextBlock x:Name="MinCellsLabel" Grid.Column="1" FontSize="9" Foreground="#6E747C"
+                                   VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox Grid.Column="2" x:Name="MinCellsInput" Width="46" Height="22"
                                  FontSize="11" FontFamily="Consolas" TextAlignment="Center"
                                  Padding="2,0,2,0" Background="#1F2228" BorderBrush="#33FFFFFF"
-                                 Foreground="#5FD38D" VerticalAlignment="Center" Margin="0,0,6,0"
+                                 Foreground="#7FB0E0" VerticalAlignment="Center" Margin="0,0,8,0"
                                  TextChanged="OnCellInputChanged"/>
-                        <TextBox Grid.Column="2" x:Name="MaxCellsInput" Width="52" Height="22" PlaceholderText="最多"
+                        <TextBlock x:Name="MaxCellsLabel" Grid.Column="3" FontSize="9" Foreground="#6E747C"
+                                   VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox Grid.Column="4" x:Name="MaxCellsInput" Width="46" Height="22"
                                  FontSize="11" FontFamily="Consolas" TextAlignment="Center"
                                  Padding="2,0,2,0" Background="#1F2228" BorderBrush="#33FFFFFF"
-                                 Foreground="#5FD38D" VerticalAlignment="Center" Margin="0,0,6,0"
+                                 Foreground="#7FB0E0" VerticalAlignment="Center" Margin="0,0,8,0"
                                  TextChanged="OnCellInputChanged"/>
-                        <TextBox Grid.Column="3" x:Name="UserCellsInput" Width="52" Height="22" PlaceholderText="你判断"
+                        <TextBlock x:Name="UserCellsLabel" Grid.Column="5" FontSize="9" Foreground="#6E747C"
+                                   VerticalAlignment="Center" Margin="0,0,3,0"/>
+                        <TextBox Grid.Column="6" x:Name="UserCellsInput" Width="46" Height="22"
                                  FontSize="11" FontFamily="Consolas" TextAlignment="Center"
                                  Padding="2,0,2,0" Background="#1F2228" BorderBrush="#33FFFFFF"
-                                 Foreground="#5FD38D" VerticalAlignment="Center" Margin="0,0,6,0"
+                                 Foreground="#7FB0E0" VerticalAlignment="Center" Margin="0,0,8,0"
                                  TextChanged="OnCellInputChanged"/>
-                        <TextBlock Grid.Column="4" x:Name="EvalCells" FontSize="11" FontFamily="Consolas"
+                        <TextBlock Grid.Column="8" x:Name="EvalCells" FontSize="11" FontFamily="Consolas"
                                    Foreground="#8A9098" VerticalAlignment="Center"/>
                     </Grid>
 
