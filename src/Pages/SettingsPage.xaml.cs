@@ -59,7 +59,7 @@ public sealed partial class SettingsPage : Page
         NoteText.Text = I18n.T("text.note_text");
         AuthorText.Text = I18n.T("text.author_text");
         DisclaimerText.Text = I18n.T("text.disclaimer_text");
-        VersionText.Text = I18n.T("settings.version") + " 1.1.0";
+        VersionText.Text = I18n.T("settings.version") + " 1.1.1";
         BackButton.Content = "\u21A9";
 
         LanguageBox.Items.Clear();
