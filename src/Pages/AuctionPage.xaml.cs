@@ -173,6 +173,8 @@ public sealed partial class AuctionPage : Page
     // 结算弹窗里玩家手动改对的藏品名（本局有效，导出时带上）
     private readonly Dictionary<string, string> _settleCorrections = new();
     private readonly Dictionary<string, string> _settleQualityFixes = new();
+    /// <summary>本局自动归档的 json 路径，手动修正后要按它重写一份。</summary>
+    private string? _lastArchiveJson;
     private string _filterQuality = "";
     private string _filterOutline = "";
     private string _filterKnown = "";
@@ -545,7 +547,7 @@ public sealed partial class AuctionPage : Page
         try
         {
             var autoSnapshot = frame?.Clone();
-            ExportSettlement(
+            _lastArchiveJson = ExportSettlement(
                 scan, autoSnapshot, _settleCorrections, _settleQualityFixes, _lastCapture, boxValue, winnerCost, "history");
         }
         catch
@@ -666,6 +668,24 @@ public sealed partial class AuctionPage : Page
             Cv2.ImWrite(Path.Combine(dir, $"settle-{stamp}.png"), snapshot);
         }
 
+        var json = BuildPayload(scan, corrections, qualityFixes, auction, boxValue, winnerCost);
+        // 不写 BOM：Python 的 json.load 默认不吃 BOM
+        var jsonPath = Path.Combine(dir, $"settle-{stamp}.json");
+        File.WriteAllText(jsonPath, json, new System.Text.UTF8Encoding(false));
+
+        snapshot?.Dispose();
+        return jsonPath;
+    }
+
+    /// <summary>把一次结算的全部信息序列化成 JSON（导出与归档共用）。</summary>
+    private static string BuildPayload(
+        ScanResult scan,
+        IReadOnlyDictionary<string, string> corrections,
+        IReadOnlyDictionary<string, string> qualityFixes,
+        AuctionCapture? auction,
+        long? boxValue,
+        long? winnerCost)
+    {
         var payload = new
         {
             exportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
@@ -708,12 +728,8 @@ public sealed partial class AuctionPage : Page
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             // auction 段是 AuctionCapture 类，属性是 PascalCase；统一成 camelCase 便于外部脚本读取
             PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
-        });
-        // 不写 BOM：Python 的 json.load 默认不吃 BOM
-        File.WriteAllText(Path.Combine(dir, $"settle-{stamp}.json"), json, new System.Text.UTF8Encoding(false));
-
-        snapshot?.Dispose();
-        return dir;
+                });
+        return json;
     }
     /// <summary>结算学完弹个小窗，顺便把游戏给的真实盲盒价值和我们的估值摆在一起对比。</summary>
     private async Task ShowSettlementDialogAsync(
@@ -1162,6 +1178,22 @@ public sealed partial class AuctionPage : Page
         catch
         {
             // 同时有别的弹窗时忽略
+        }
+
+        // 手动修正是在弹窗里做的，归档时还没发生；关了弹窗按同一路径重写一份
+        if (_lastArchiveJson is { } archivePath
+            && (_settleCorrections.Count > 0 || _settleQualityFixes.Count > 0))
+        {
+            try
+            {
+                var json = BuildPayload(
+                    scan, _settleCorrections, _settleQualityFixes, _lastCapture, boxValue, winnerCost);
+                File.WriteAllText(archivePath, json, new System.Text.UTF8Encoding(false));
+            }
+            catch
+            {
+                // 重写失败就保留原样
+            }
         }
 
         DispatcherQueue.TryEnqueue(() => App.CurrentWindow?.NavigateTo("main"));
