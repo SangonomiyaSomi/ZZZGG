@@ -86,7 +86,17 @@
     "fix_name_hint": "正しい名前を入力",
     "fix_name_tip": "鉛筆で修正",
     "no_candidates": "この輪郭＋品質に該当なし",
-    "fix_name": "修正"
+    "fix_name": "修正",
+    "avg_value_label": "1マス平均価値",
+    "avg_value_hint": "全コレクションの占有マスあたりの平均価値。未入力なら自動計算",
+    "cells_label": "マス数",
+    "min_cells": "最小",
+    "max_cells": "最大",
+    "user_cells": "想定合計",
+    "cells_eval": "推定 {0}（確認 {1}）",
+    "eval_hint": "自動 {0}/マス",
+    "outline_pick": "クリックで外形を指定",
+    "clear_outline": "指定を解除"
   },
   "settings": {
     "title": "設定",

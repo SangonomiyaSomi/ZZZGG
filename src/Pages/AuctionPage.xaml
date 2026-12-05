@@ -146,6 +146,8 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0" Margin="0,0,0,6">
@@ -185,7 +187,54 @@
                         <ItemsControl x:Name="TypeTable"/>
                     </ScrollViewer>
 
-                    <TextBlock Grid.Row="5" x:Name="EditHint" FontSize="10" Foreground="#6E747C"
+                    <Grid Grid.Row="5" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AvgValueLabel" FontSize="10" Foreground="#8A9098"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox Grid.Column="1" x:Name="AvgValueInput" Width="84" Height="24"
+                                 FontSize="12" FontFamily="Consolas" TextAlignment="Right"
+                                 Padding="4,0,4,0" Background="#1F2228" BorderBrush="#33FFFFFF"
+                                 Foreground="#5FD38D" VerticalAlignment="Center"
+                                 TextChanged="OnCellInputChanged"/>
+                        <TextBlock Grid.Column="2" x:Name="AvgValueEval" FontSize="10" Foreground="#6E747C"
+                                   VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    </Grid>
+
+                    <Grid Grid.Row="6" Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CellsLabel" FontSize="10" Foreground="#8A9098"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox Grid.Column="1" x:Name="MinCellsInput" Width="52" Height="22" PlaceholderText="最少"
+                                 FontSize="11" FontFamily="Consolas" TextAlignment="Center"
+                                 Padding="2,0,2,0" Background="#1F2228" BorderBrush="#33FFFFFF"
+                                 Foreground="#5FD38D" VerticalAlignment="Center" Margin="0,0,6,0"
+                                 TextChanged="OnCellInputChanged"/>
+                        <TextBox Grid.Column="2" x:Name="MaxCellsInput" Width="52" Height="22" PlaceholderText="最多"
+                                 FontSize="11" FontFamily="Consolas" TextAlignment="Center"
+                                 Padding="2,0,2,0" Background="#1F2228" BorderBrush="#33FFFFFF"
+                                 Foreground="#5FD38D" VerticalAlignment="Center" Margin="0,0,6,0"
+                                 TextChanged="OnCellInputChanged"/>
+                        <TextBox Grid.Column="3" x:Name="UserCellsInput" Width="52" Height="22" PlaceholderText="你判断"
+                                 FontSize="11" FontFamily="Consolas" TextAlignment="Center"
+                                 Padding="2,0,2,0" Background="#1F2228" BorderBrush="#33FFFFFF"
+                                 Foreground="#5FD38D" VerticalAlignment="Center" Margin="0,0,6,0"
+                                 TextChanged="OnCellInputChanged"/>
+                        <TextBlock Grid.Column="4" x:Name="EvalCells" FontSize="11" FontFamily="Consolas"
+                                   Foreground="#8A9098" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <TextBlock Grid.Row="7" x:Name="EditHint" FontSize="10" Foreground="#6E747C"
                                Margin="0,6,0,0"/>
                 </Grid>
             </Border>

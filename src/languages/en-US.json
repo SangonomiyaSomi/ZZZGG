@@ -86,7 +86,17 @@
     "fix_name_hint": "Type the right name",
     "fix_name_tip": "Tap the pencil to fix",
     "no_candidates": "No item matches this outline + quality",
-    "fix_name": "Fix"
+    "fix_name": "Fix",
+    "avg_value_label": "Avg per cell",
+    "avg_value_hint": "Average value per occupied cell; leave it to the program if unsure",
+    "cells_label": "Box cells",
+    "min_cells": "Min",
+    "max_cells": "Max",
+    "user_cells": "Your total",
+    "cells_eval": "est {0} ({1} seen)",
+    "eval_hint": "auto {0}/cell",
+    "outline_pick": "Click to set the outline yourself",
+    "clear_outline": "Clear"
   },
   "settings": {
     "title": "Settings",
