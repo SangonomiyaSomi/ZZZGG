@@ -15,6 +15,13 @@ if (-not (Test-Path (Join-Path $publish "ZZZGG.exe"))) {
     throw "找不到 src\publish\ZZZGG.exe，先跑 build\publish.ps1"
 }
 
+# 旧版本目录里可能躺着你真实游玩产生的 data\（导出、统计、概率），先备份再覆盖
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backup = Join-Path $root "build\release\data-backup-$stamp"
+if (Test-Path (Join-Path $out "data")) {
+    Copy-Item (Join-Path $out "data") $backup -Recurse -Force
+    Write-Host "已备份旧 data → $backup"
+}
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $out "languages") -Force | Out-Null
