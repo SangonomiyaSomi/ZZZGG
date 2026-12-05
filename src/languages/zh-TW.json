@@ -96,7 +96,13 @@
     "cells_eval": "評估 {0} 格（已見 {1}）",
     "eval_hint": "程式：{0}/格",
     "outline_pick": "點這裡手動指定輪廓",
-    "clear_outline": "清除指定"
+    "clear_outline": "清除指定",
+    "import": "匯入",
+    "import_title": "匯入真實對局",
+    "import_done": "匯入完成，資料庫已更新，感謝投餵。\n\n檔案 {0} 個 · 有效對局 {1} 局 · 條件機率觀測 {2} 條 · 機率表更新 {3} 行",
+    "import_skipped": "另有 {0} 個檔案缺少局內資料，已跳過",
+    "import_done_status": "匯入完成",
+    "importing": "正在匯入 {0} 個檔案…"
   },
   "settings": {
     "title": "設定",

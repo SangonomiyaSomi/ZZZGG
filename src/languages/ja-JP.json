@@ -96,7 +96,13 @@
     "cells_eval": "推定 {0}（確認 {1}）",
     "eval_hint": "自動 {0}/マス",
     "outline_pick": "クリックで外形を指定",
-    "clear_outline": "指定を解除"
+    "clear_outline": "指定を解除",
+    "import": "インポート",
+    "import_title": "実戦データを取り込む",
+    "import_done": "インポート完了。データベースを更新しました。ごちそうさま！\n\n{0} ファイル · {1} 試合 · {2} 観測 · {3} 行更新",
+    "import_skipped": "{0} 件は局内データがないためスキップ",
+    "import_done_status": "インポート完了",
+    "importing": "{0} 件を取り込み中…"
   },
   "settings": {
     "title": "設定",

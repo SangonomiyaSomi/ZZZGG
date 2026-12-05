@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
+using DukeApp.Services;
 
 namespace DukeApp.Core;
 
@@ -106,13 +109,64 @@ public static class ValueModel
     /// 大众 0.17/0.28/0.49/0.37 → 中位 0.33；新贵 1.08/1.00/0.72 → 中位 1.00；富豪 0.71/0.86/0.73 → 中位 0.73。
     /// 样本很少，只能算先验；每打一局应当用真实价值继续修正它。
     /// </summary>
-    public static double ModeFactor(string modeId) => modeId switch
+    private static readonly Dictionary<string, double> Defaults = new()
     {
-        "common" => 0.33,
-        "newrich" => 1.00,
-        "rich" => 0.73,
-        _ => 0.75,
+        ["common"] = 0.33,
+        ["newrich"] = 1.00,
+        ["rich"] = 0.73,
     };
+
+    private static Dictionary<string, double>? _factors;
+
+    private static Dictionary<string, double> Factors
+    {
+        get
+        {
+            if (_factors is not null) return _factors;
+            try
+            {
+                var path = Path.Combine(AppPaths.DataDir, "calibration.json");
+                if (File.Exists(path))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                    if (doc.RootElement.TryGetProperty("factors", out var f) && f.ValueKind == JsonValueKind.Object)
+                    {
+                        _factors = new Dictionary<string, double>(Defaults);
+                        foreach (var p in f.EnumerateObject())
+                            if (p.Value.ValueKind == JsonValueKind.Number) _factors[p.Name] = p.Value.GetDouble();
+                        return _factors;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return _factors = new Dictionary<string, double>(Defaults);
+        }
+    }
+
+    public static double ModeFactor(string modeId) =>
+        Factors.TryGetValue(modeId, out var value) ? value : 0.75;
+
+    /// <summary>导入真实对局后写回场次系数（同时落盘，下次启动仍生效）。</summary>
+    public static void ApplyFactors(IReadOnlyDictionary<string, double> factors)
+    {
+        var merged = new Dictionary<string, double>(Defaults);
+        foreach (var kv in factors)
+            if (kv.Value > 0) merged[kv.Key] = Math.Round(kv.Value, 3);
+        _factors = merged;
+        try
+        {
+            Directory.CreateDirectory(AppPaths.DataDir);
+            var json = JsonSerializer.Serialize(
+                new { updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), factors = merged },
+                new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            File.WriteAllText(Path.Combine(AppPaths.DataDir, "calibration.json"), json);
+        }
+        catch
+        {
+        }
+    }
 
     /// <summary>每品质的缩放系数：蒙特卡洛抽样时把池子里的价值按它拉伸/压缩。</summary>
     public static Dictionary<string, double> Scales(IReadOnlyList<Item> pool, string? modeId = null)

@@ -214,6 +214,7 @@ public sealed partial class MainPage : Page
         NewRichButton.Content = I18n.T("ui.match");
         RichButton.Content = I18n.T("ui.match");
         GalleryButton.Content = I18n.T("ui.gallery");
+        ImportButton.Content = I18n.T("ui.import");
         // 强调色描边
         SettingsButton.BorderBrush = Theme.Line;
         WinRateLabel.Foreground = Theme.TextSecondary;
@@ -236,6 +237,57 @@ public sealed partial class MainPage : Page
         private void OnGalleryClick(object sender, RoutedEventArgs e)
     {
         App.CurrentWindow?.NavigateTo("catalog");
+    }
+
+    /// <summary>批量导入导出的 settle-*.json：重算场次系数、更新概率表。</summary>
+    private async void OnImportClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.CurrentWindow!);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            picker.FileTypeFilter.Add(".json");
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is null || files.Count == 0) return;
+
+            var db = Database.Find();
+            if (db is null)
+            {
+                ModeHint.Text = I18n.T("ui.db_missing");
+                return;
+            }
+
+            ModeHint.Text = string.Format(I18n.T("ui.importing"), files.Count);
+            var pool = Database.LoadItems(db);
+            var report = await Task.Run(() => ImportPipeline.Run(files.Select(f => f.Path).ToList(), pool, db));
+
+            var body = string.Format(
+                I18n.T("ui.import_done"),
+                report.Files, report.Rounds, report.Observations, report.ProbabilityRows);
+            if (report.Skipped.Count > 0)
+                body += "\n" + string.Format(I18n.T("ui.import_skipped"), report.Skipped.Count);
+            if (report.Factors.Count > 0)
+                body += "\n" + string.Join("  ", report.Factors.Select(kv => $"{kv.Key} ×{kv.Value:F2}"));
+
+            ModeHint.Text = I18n.T("ui.import_done_status");
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = I18n.T("ui.import_title"),
+                Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, FontSize = 13 },
+                CloseButtonText = I18n.T("ui.close"),
+                DefaultButton = ContentDialogButton.Close,
+                RequestedTheme = ElementTheme.Dark,
+            };
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            ModeHint.Text = ex.Message;
+        }
     }
 
 private void OnSettingsClick(object sender, RoutedEventArgs e)
