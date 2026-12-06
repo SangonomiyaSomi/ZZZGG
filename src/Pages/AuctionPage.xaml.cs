@@ -47,6 +47,10 @@ public sealed partial class AuctionPage : Page
     private ScanResult? _lastScan;
     private TableEstimator.Result? _lastTable;
     private AuctionCapture? _lastCapture;
+    // 界面上「整箱期望 / 保守 / 上限」三个数字的当前显示值（导出用）
+    private double _uiExpected, _uiConservative, _uiCap;
+    // 估值有没有用到玩家填的表格：uniform = 纯按品质均匀，table_weighted = 用了表格约束
+    private string _probabilitySource = "uniform";
 
     /// <summary>把一帧识别结果压成可序列化的快照。</summary>
     private AuctionCapture Capture(ScanResult scan, (long Low, long High)? reference)
@@ -103,6 +107,21 @@ public sealed partial class AuctionPage : Page
         capture.UserCells = _userCellsInput;
         capture.MinCells = _minCellsInput ?? 96;
         capture.MaxCells = _maxCellsInput ?? 120;
+
+        // 这些数是「局内最后一块稳定板面」的，就地算进快照。
+        // 不能等到导出时再从 _lastScan 推——那可能已经是结算界面的识别结果。
+        var revealed = scan.Board.Items.Sum(i => i.AreaCells);
+        var inferred = _lastTable?.InferredCells ?? 0;
+        var rate = layout.BlindBoxCells > 0 ? (double)revealed / layout.BlindBoxCells : 0;
+        capture.RevealedCells = revealed;
+        capture.InferredCells = inferred;
+        capture.TotalCells = Math.Max(revealed + inferred, _userCellsInput ?? 0);
+        capture.RevealRate = Math.Round(rate, 4);
+        capture.Confidence = rate >= 0.80 ? "high" : rate >= 0.50 ? "mid" : "low";
+        capture.EnclosedRegions = (_lastTable?.EnclosedRegions ?? new())
+            .Where(r => r.Cells <= 12 && r.Width <= 4 && r.Height <= 4)
+            .Select(r => $"{r.Quality}{r.Width}x{r.Height}")
+            .ToList();
         return capture;
     }
 
@@ -124,6 +143,17 @@ public sealed partial class AuctionPage : Page
         public int? UserCells { get; set; }
         public int MinCells { get; set; }
         public int MaxCells { get; set; }
+        // 界面上另外几处玩家能看到的数：三档估值、已揭示/推断/总格数、揭示率、可信度
+        public double? DisplayExpected { get; set; }
+        public double? DisplayConservative { get; set; }
+        public double? DisplayCap { get; set; }
+        public int RevealedCells { get; set; }
+        public int InferredCells { get; set; }
+        public int TotalCells { get; set; }
+        public double RevealRate { get; set; }
+        public string Confidence { get; set; } = "";
+        public string ProbabilitySource { get; set; } = "";
+        public List<string> EnclosedRegions { get; set; } = new();
         public List<CapturedCell> Cells { get; set; } = new();
         public List<CapturedStat> Table { get; set; } = new();
     }
@@ -143,6 +173,12 @@ public sealed partial class AuctionPage : Page
         public double Score { get; set; }
         public double Expected { get; set; }
         public string? CorrectedName { get; set; }
+        // 玩家在界面上做过什么：勾选「已知」、手填期望价、手改轮廓
+        public bool UserKnown { get; set; }
+        public double? UserValue { get; set; }
+        public bool OutlineOverridden { get; set; }
+        // 界面上「期望价值」那一列实际显示的数字
+        public double? DisplayValue { get; set; }
     }
 
     private sealed class CapturedStat
@@ -154,6 +190,9 @@ public sealed partial class AuctionPage : Page
         public bool ItemsManual { get; set; }
         public bool ValueManual { get; set; }
         public bool CellsManual { get; set; }
+        public long? Avg { get; set; }
+        public bool AvgManual { get; set; }
+        public long AvgManualValue { get; set; }
     }
     private MonteCarlo.Result? _lastMonteCarlo;
     /// <summary>
@@ -655,7 +694,7 @@ public sealed partial class AuctionPage : Page
     /// <summary>
     /// 把这一局的截图和逐块识别结果写进 data\exports\，方便离线比对调算法。
     /// </summary>
-    private static string ExportSettlement(
+    private string ExportSettlement(
         ScanResult scan,
         Mat? snapshot,
         IReadOnlyDictionary<string, string> corrections,
@@ -668,7 +707,7 @@ public sealed partial class AuctionPage : Page
     }
 
     /// <summary>写一份结算快照（png + json）。folder 是 data 下的子目录名。</summary>
-    private static string ExportSettlement(
+    private string ExportSettlement(
         ScanResult scan,
         Mat? snapshot,
         IReadOnlyDictionary<string, string> corrections,
@@ -696,8 +735,78 @@ public sealed partial class AuctionPage : Page
         return jsonPath;
     }
 
+    /// <summary>
+    /// 导出前把「玩家现在改成了什么、界面上正显示什么」刷进快照。
+    /// 快照本身只在识别结果变化时生成，玩家手填/勾选之后不会重算，所以这里补一次。
+    /// </summary>
+    private void RefreshCapture(AuctionCapture cap)
+    {
+        foreach (var cell in cap.Cells)
+        {
+            var key = $"c{cell.Col}r{cell.Row}";
+            cell.UserKnown = _knownCells.Contains(key);
+            cell.UserValue = _cellValues.TryGetValue(key, out var manual) ? manual : null;
+            cell.OutlineOverridden = _outlineOverrides.ContainsKey(key);
+
+            double? known = cell.ItemId is { } id && _poolValueById.TryGetValue(id, out var poolValue)
+                ? poolValue * BlindBoxModels.K(StatsData.Current.Mode)
+                : null;
+            cell.DisplayValue = cell.UserKnown && cell.UserValue is { } uv
+                ? uv
+                : known ?? cell.Expected;
+        }
+
+        // 右侧统计表：数字是「现在」的，标记说明这些数字是自动填的还是玩家改的
+        cap.Table.Clear();
+        foreach (var row in _rarityRows.Concat(_typeRows))
+        {
+            cap.Table.Add(new CapturedStat
+            {
+                Key = row.Key,
+                Items = row.Items,
+                Value = row.Value,
+                Cells = row.Cells,
+                Avg = row.Avg,
+                AvgManual = row.AvgManual,
+                AvgManualValue = row.AvgManualValue,
+                ItemsManual = row.ItemsManual,
+                ValueManual = row.ValueManual,
+                CellsManual = row.CellsManual,
+            });
+        }
+
+        cap.PerCellAvg = _avgValueInput;
+        cap.UserCells = _userCellsInput;
+        cap.MinCells = _minCellsInput ?? 96;
+        cap.MaxCells = _maxCellsInput ?? 120;
+        cap.DisplayExpected = Math.Round(_uiExpected > 0 ? _uiExpected : cap.Expected, 0);
+        cap.DisplayConservative = Math.Round(_uiConservative > 0 ? _uiConservative : cap.Conservative, 0);
+        cap.DisplayCap = Math.Round(_uiCap > 0 ? _uiCap : cap.Cap, 0);
+        cap.ProbabilitySource = _probabilitySource;
+
+        // 快照里已经带着局内板面算好的格数/揭示率，这里只在它缺失时兜底，
+        // 绝不用当前 _lastScan 重算——那可能已经是结算界面的识别结果。
+        if (cap.TotalCells == 0 && _lastScan is { } scan)
+        {
+            var revealed = scan.Board.Items.Sum(i => i.AreaCells);
+            var inferred = _lastTable?.InferredCells ?? 0;
+            var layout = BoardLayout.Build(scan.Board);
+            var rate = layout.BlindBoxCells > 0 ? (double)revealed / layout.BlindBoxCells : 0;
+
+            cap.RevealedCells = revealed;
+            cap.InferredCells = inferred;
+            cap.TotalCells = Math.Max(revealed + inferred, _userCellsInput ?? 0);
+            cap.RevealRate = Math.Round(rate, 4);
+            cap.Confidence = rate >= 0.80 ? "high" : rate >= 0.50 ? "mid" : "low";
+            cap.EnclosedRegions = (_lastTable?.EnclosedRegions ?? new())
+                .Where(r => r.Cells <= 12 && r.Width <= 4 && r.Height <= 4)
+                .Select(r => $"{r.Quality}{r.Width}x{r.Height}")
+                .ToList();
+        }
+    }
+
     /// <summary>把一次结算的全部信息序列化成 JSON（导出与归档共用）。</summary>
-    private static string BuildPayload(
+    private string BuildPayload(
         ScanResult scan,
         IReadOnlyDictionary<string, string> corrections,
         IReadOnlyDictionary<string, string> qualityFixes,
@@ -705,10 +814,13 @@ public sealed partial class AuctionPage : Page
         long? boxValue,
         long? winnerCost)
     {
+        if (auction is not null) RefreshCapture(auction);
         var payload = new
         {
             exportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             kind = scan.Kind.ToString(),
+            // 顶层也放一份场次，万一 auction 段缺了（早期版本归档）还能对上
+            mode = StatsData.Current.Mode,
             grid = new
             {
                 x0 = Math.Round(scan.Board.Grid.X0, 2),
@@ -1251,6 +1363,10 @@ public sealed partial class AuctionPage : Page
         _lastScan = scan;
         var (finalExpected, finalConservative, finalCap) =
             UpdateExpected(scan, expected, tableValue, conservative, cap);
+        _uiExpected = finalExpected;
+        _uiConservative = finalConservative;
+        _uiCap = finalCap;
+        _probabilitySource = tableValue > 0 ? "table_weighted" : "uniform";
         LowValue.Text = finalConservative.ToString("N0");
         CapValue.Text = finalCap.ToString("N0");
         ExpectedValue.Text = finalExpected.ToString("N0");
@@ -1654,6 +1770,10 @@ public sealed partial class AuctionPage : Page
         var (expected, conservative, cap) = UpdateExpected(
             scan, estimates.Sum(e => e.Expected), tableValue,
             Valuation.Advice(estimates).Conservative, Valuation.Advice(estimates).BidCap);
+        _uiExpected = expected;
+        _uiConservative = conservative;
+        _uiCap = cap;
+        _probabilitySource = tableValue > 0 ? "table_weighted" : "uniform";
         LowValue.Text = conservative.ToString("N0");
         CapValue.Text = cap.ToString("N0");
         ExpectedValue.Text = expected.ToString("N0");
