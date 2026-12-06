@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DukeApp.Core;
@@ -16,6 +17,8 @@ internal static class Program
         _root = FindRoot();
         if (args.Contains("--masked")) return MaskedMain();
         if (args.Contains("--questions")) return QuestionsMain();
+        if (args.Contains("--blocks")) return BlocksMain(args);
+        if (args.Contains("--replay")) return ReplayMain();
         if (args.Contains("--trace")) return TraceMain(args);
         Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
 
@@ -228,6 +231,79 @@ internal static class Program
         }
         File.WriteAllText(outCsv, sb.ToString(), new UTF8Encoding(false));
         Console.WriteLine($"\nhit={hit} hint={hintHit} wrong={wrongHit} none={nothingHit} / {total}, csv = {outCsv}");
+        return 0;
+    }
+
+    /// <summary>全量回放：对每局历史截图跑产品的 Scanner.ReadBoard，对比归档分块与识别结果。</summary>
+    private static int ReplayMain()
+    {
+        var db = Path.Combine(_root, "ZZZGG.accdb");
+        var pool = DukeApp.Core.Database.LoadItems(db);
+        var hues = DukeApp.Core.Database.LoadQualityHues(db);
+        var rows = new List<string> { "stem,arch,replay,empty,named,gtOk,gtBad" };
+        int archSum = 0, replaySum = 0, emptySum = 0, gtOk = 0, gtBad = 0;
+        foreach (var json in Directory.GetFiles(Path.Combine(_root, "data", "history"), "settle-*.json").OrderBy(f => f))
+        {
+            var stem = Path.GetFileNameWithoutExtension(json);
+            var png = Path.ChangeExtension(json, ".png");
+            if (!File.Exists(png)) continue;
+            var gtNames = new List<string>();
+            int arch = 0;
+            using (var doc = JsonDocument.Parse(File.ReadAllText(json, Encoding.UTF8)))
+            {
+                if (doc.RootElement.TryGetProperty("items", out var itemsArr))
+                    foreach (var it in itemsArr.EnumerateArray())
+                    {
+                        arch++;
+                        if (it.TryGetProperty("correctedName", out var cn) && cn.ValueKind == JsonValueKind.String)
+                        {
+                            var s = cn.GetString();
+                            if (!string.IsNullOrWhiteSpace(s) && !s.Contains("不存在")) gtNames.Add(s);
+                        }
+                    }
+            }
+            using var bgr = Cv2.ImRead(png, ImreadModes.Color);
+            var scan = DukeApp.Core.Scanner.ReadBoard(bgr, pool, hues);
+            if (scan is null)
+            {
+                Console.WriteLine($"{stem} NO-BOARD arch={arch}");
+                rows.Add($"{stem},{arch},0,0,0,0,0");
+                continue;
+            }
+            var board = scan.Board;
+            var empty = board.Items.Count(i => string.IsNullOrEmpty(i.ItemName));
+            var named = board.Items.Count - empty;
+            int ok = 0, bad = 0;
+            foreach (var gt in gtNames)
+            {
+                if (board.Items.Any(i => i.ItemName is not null && NameMatches(i.ItemName, gt))) ok++;
+                else { bad++; Console.WriteLine($"    MISS {stem}: gt={gt} | got=[{string.Join(" | ", board.Items.Select(i => i.ItemName ?? "-"))}]"); }
+            }
+            archSum += arch; replaySum += board.Items.Count; emptySum += empty; gtOk += ok; gtBad += bad;
+            rows.Add($"{stem},{arch},{board.Items.Count},{empty},{named},{ok},{bad}");
+            Console.WriteLine($"{stem} arch={arch,-3} replay={board.Items.Count,-3} empty={empty,-3} named={named,-3} gtOk={ok} gtBad={bad}");
+        }
+        File.WriteAllLines(Path.Combine(_root, "data", "_eval_replay.csv"), rows);
+        Console.WriteLine($"TOTAL arch={archSum} replay={replaySum} empty={emptySum} gtOk={gtOk} gtBad={gtBad}");
+        return 0;
+    }
+
+    /// <summary>直接跑产品的 TileAnalyzer.Analyze，打印真实分块（Span/品质/轮廓/类型）。</summary>
+    private static int BlocksMain(string[] args)
+    {
+        var stem = args.Length > 1 ? args[1] : "settle-20261207-025254";
+        var json = Path.Combine(_root, "data", "history", stem + ".json");
+        var png = Path.Combine(_root, "data", "history", stem + ".png");
+        using var doc = JsonDocument.Parse(File.ReadAllText(json, Encoding.UTF8));
+        var (grid, _) = ReadBoard(doc);
+        using var bgr = Cv2.ImRead(png, ImreadModes.Color);
+        var hues = DukeApp.Core.Database.LoadQualityHues(Path.Combine(_root, "ZZZGG.accdb"));
+        var board = DukeApp.Core.TileAnalyzer.Analyze(bgr, grid, hues, loose: true);
+        var pool = DukeApp.Core.Database.LoadItems(Path.Combine(_root, "ZZZGG.accdb"));
+        DukeApp.Core.Scanner.RecognizeItems(bgr, board, pool);
+        Console.WriteLine($"{stem} grid=({grid.X0},{grid.Y0}) pitch=({grid.PitchX},{grid.PitchY}) items={board.Items.Count}");
+        foreach (var it in board.Items.OrderBy(i => i.Row).ThenBy(i => i.Col))
+            Console.WriteLine($"  ({it.Col},{it.Row}) {it.SpanCols}x{it.SpanRows} q={it.Quality ?? "-"} hue={it.Hue:F0} outline={it.OutlineKnown} score={it.ItemScore:F3} name={it.ItemName ?? "-"} type={it.Type ?? "-"}");
         return 0;
     }
 
@@ -454,7 +530,3 @@ internal static class Program
         public string Verdict = "";
     }
 }
-
-
-
-
