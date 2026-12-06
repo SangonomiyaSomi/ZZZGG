@@ -115,12 +115,20 @@ public static class TileAnalyzer
         var n = Cv2.ConnectedComponentsWithStats(mask, labels, stats, centroids,
             PixelConnectivity.Connectivity8);
 
+        // 同一个格子里常常有好几个连通域：图案和底色被黑色描边隔开，会各自成块。
+        // 按面积从大到小处理，让「覆盖整个格子」的那个先占位——否则像蒲草这种图案很大、
+        // 底色被切成碎片的 3×3，会先被一小块底色占成 2×2，真正的 3×3 反而因为「已被占用」被丢掉。
+        var comps = new List<(int X, int Y, int W, int H, int Area)>();
         for (int i = 1; i < n; i++)
         {
-            int x = stats.At<int>(i, 0), y = stats.At<int>(i, 1);
-            int cw = stats.At<int>(i, 2), ch = stats.At<int>(i, 3), area = stats.At<int>(i, 4);
+            var area = stats.At<int>(i, 4);
             if (area < MinBlockArea) continue;
+            comps.Add((stats.At<int>(i, 0), stats.At<int>(i, 1), stats.At<int>(i, 2), stats.At<int>(i, 3), area));
+        }
+        comps.Sort((a, b) => b.Area.CompareTo(a.Area));
 
+        foreach (var (x, y, cw, ch, _) in comps)
+        {
             double cx = x + cw / 2.0, cy = y + ch / 2.0;
             // 局内板面在画面左侧（中心最多到 0.66）；结算界面的藏品区在右半边，
             // 这里必须放开，否则右半边的格子全被当干扰丢掉。
@@ -131,12 +139,12 @@ public static class TileAnalyzer
             if (col < 0 || row < 0 || col + sc > grid.Cols || row + sr > grid.Rows) continue;
             if (BlockOccupied(result, col, row, sc, sr)) continue;
 
-            // 品质看的是格子底色，不是图案本身——灰白色的石头、白剪影都会把中位色相带偏，
-            // 所以只在「高饱和像素」里取色相众数。
-            var mh = DominantHue(hue, sat, w, h, x, y, cw, ch);
-            var quality = MatchQuality(mh, hues);
             // 边界吸附到格线：模板匹配要的是精确的格子范围，不是连通域的外接框
             var aligned = AlignedBox(grid, col, row, sc, sr);
+            // 品质看的是格子边框那一圈的底色，不是图案本身——连通域可能整个是图案；
+            // 灰白色的石头、白剪影也会把中位色相带偏，所以只在「高饱和像素」里取色相众数。
+            var mh = DominantHue(hue, sat, w, h, aligned.X, aligned.Y, aligned.W, aligned.H);
+            var quality = MatchQuality(mh, hues);
             var item = new PlacedItem
             {
                 Col = col, Row = row, SpanCols = sc, SpanRows = sr,
