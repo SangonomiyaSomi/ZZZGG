@@ -25,6 +25,7 @@
     <Compile Include="..\..\src\Core\Scanner.cs" Link="Core\Scanner.cs" />
     <Compile Include="..\..\src\Core\Valuation.cs" Link="Core\Valuation.cs" />
     <Compile Include="..\..\src\Core\Database.cs" Link="Core\Database.cs" />
+    <Compile Include="..\..\src\Core\BlindBoxModel.cs" Link="Core\BlindBoxModel.cs" />
     <Compile Include="..\..\src\Services\AppPaths.cs" Link="Services\AppPaths.cs" />
   </ItemGroup>
 
@@ -35,5 +36,4 @@
   </ItemGroup>
 
 </Project>
-
 

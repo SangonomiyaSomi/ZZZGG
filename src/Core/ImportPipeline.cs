@@ -103,13 +103,17 @@ public static class ImportPipeline
             list.Add(round.Value / (round.Expected / applied));
         }
 
+        // tbBlindBox 已经用「基准价 × K」描述场次级倍数；再按「真实 ÷ 当时估值」
+        // 调 factors 会二次校准，让未识别块的期望逐局漂移。只有老库（没有这张表）
+        // 才继续用过去那种自我校准。
         foreach (var kv in perMode.OrderBy(k => k.Key))
         {
+            if (BlindBoxModels.IsFromDatabase(kv.Key)) continue;
             var sorted = kv.Value.OrderBy(x => x).ToList();
             var median = sorted[sorted.Count / 2];
             report.Factors[kv.Key] = Math.Round(median, 3);
         }
-        ValueModel.ApplyFactors(report.Factors);
+        if (report.Factors.Count > 0) ValueModel.ApplyFactors(report.Factors);
 
         // ---------- 2. 条件概率观测 ----------
         var hits = new Dictionary<(string Mode, int Condition), Dictionary<int, int>>();
