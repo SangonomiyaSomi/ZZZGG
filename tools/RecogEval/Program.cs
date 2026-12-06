@@ -299,9 +299,21 @@ internal static class Program
         var (grid, _) = ReadBoard(doc);
         using var bgr = Cv2.ImRead(png, ImreadModes.Color);
         var hues = DukeApp.Core.Database.LoadQualityHues(Path.Combine(_root, "ZZZGG.accdb"));
-        var board = DukeApp.Core.TileAnalyzer.Analyze(bgr, grid, hues, loose: true);
         var pool = DukeApp.Core.Database.LoadItems(Path.Combine(_root, "ZZZGG.accdb"));
-        DukeApp.Core.Scanner.RecognizeItems(bgr, board, pool);
+        // 走完整的 ReadBoard：补漏格 + 匹配的顺序也一并验证，和产品里跑的完全一致。
+        var scan = DukeApp.Core.Scanner.ReadBoard(bgr, pool, hues);
+        if (scan is null) { Console.WriteLine($"{stem} NO-BOARD"); return 1; }
+        var board = scan.Board;
+        var seen = new bool[10, 12];
+        foreach (var it in board.Items)
+            for (var r = it.Row; r < it.Row + it.SpanRows; r++)
+                for (var c = it.Col; c < it.Col + it.SpanCols; c++)
+                    if (r >= 0 && r < 10 && c >= 0 && c < 12) seen[r, c] = true;
+        var holes = new List<string>();
+        for (var r = 0; r < 10; r++)
+            for (var c = 0; c < 12; c++)
+                if (!seen[r, c]) holes.Add($"{c},{r}");
+        Console.WriteLine("uncovered=" + string.Join(" ", holes));
         Console.WriteLine($"{stem} grid=({grid.X0},{grid.Y0}) pitch=({grid.PitchX},{grid.PitchY}) items={board.Items.Count}");
         foreach (var it in board.Items.OrderBy(i => i.Row).ThenBy(i => i.Col))
             Console.WriteLine($"  ({it.Col},{it.Row}) {it.SpanCols}x{it.SpanRows} q={it.Quality ?? "-"} hue={it.Hue:F0} outline={it.OutlineKnown} score={it.ItemScore:F3} name={it.ItemName ?? "-"} type={it.Type ?? "-"}");
@@ -470,6 +482,13 @@ internal static class Program
         var n = name.Trim().TrimEnd('?');
         n = Regex.Replace(n, "[\u200B-\u200D\uFEFF]", "");
         n = n.Replace('·', '-');
+        // correctedName 是人写的备注：可能是「名字，还有 X 也是」「【和上一局一样】蒲草」，
+        // 也可能有笔误（丹砂衔翔 实际是数据库里的 丹砂衔翎）。
+        n = n.Replace("丹砂衔翔", "丹砂衔翎");
+        var prefix = n.IndexOf('】');
+        if (n.StartsWith('【') && prefix > 0) n = n[(prefix + 1)..];
+        var cut = n.IndexOfAny(new[] { '，', ',' });
+        if (cut > 0) n = n[..cut];
         n = Regex.Replace(n, @"-Lv\.\d+$", "");
         n = n.Replace(" ", "");
         return n.ToLowerInvariant();

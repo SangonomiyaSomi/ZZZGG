@@ -55,10 +55,10 @@ public static class TileAnalyzer
     private static double DominantHue(
         float[] hue, float[] sat, int w, int h, int x, int y, int cw, int ch)
     {
-        var bins = new int[36];
         var y2 = Math.Min(h, y + ch);
         var x2 = Math.Min(w, x + cw);
 
+        var bins = new int[36];
         // 只在「边框那一圈」取底色：图案总画在中间，橙色卷轴、红药瓶这类
         // 大面积暖色图案会把整块的中位色相拉走，品质就判错了。
         // 边带 12%：实测收到 5% 反而让识别率从 33/34 掉到 28/34（边带太窄容易吃到抗锯齿）
@@ -86,6 +86,52 @@ public static class TileAnalyzer
         return best < 0 ? -1 : best * 10 + 5;
     }
 
+    /// <summary>
+    /// 四角底色：每角取 6x6（小格按 1/3 缩），同一种 10° 色相占 60% 以上才采纳，
+    /// 否则返回 -1 交给边带逻辑。低饱和/灰白品质（角落没有饱和像素）同样返回 -1。
+    /// </summary>
+    private static double CornerHue(
+        float[] hue, float[] sat, int w, int x, int y, int x2, int y2)
+    {
+        var box = Math.Max(3, Math.Min(6, (x2 - x) / 3));
+        if (y2 - y < box || x2 - x < box) return -1;
+
+        var bins = new int[36];
+        var total = 0;
+
+        void Sample(int sx, int sy)
+        {
+            for (var yy = sy; yy < sy + box; yy++)
+            {
+                if (yy < 0) continue;
+                for (var xx = sx; xx < sx + box; xx++)
+                {
+                    if (xx < 0) continue;
+                    var i = yy * w + xx;
+                    if (sat[i] <= 0.35f) continue;
+                    var hv = hue[i];
+                    if (hv <= 0f || hv >= 360f) continue;
+                    bins[Math.Min(35, (int)(hv / 10f))]++;
+                    total++;
+                }
+            }
+        }
+
+        Sample(x, y);
+        Sample(x2 - box, y);
+        Sample(x, y2 - box);
+        Sample(x2 - box, y2 - box);
+
+        if (total < 12) return -1;
+        var best = -1;
+        for (var i = 0; i < bins.Length; i++)
+        {
+            if (bins[i] > 0 && (best < 0 || bins[i] > bins[best])) best = i;
+        }
+        if (best < 0 || bins[best] < total * 0.6) return -1;
+        return best * 10 + 5;
+    }
+
     public static string? MatchQuality(double hue, IReadOnlyDictionary<string, double> hues)
     {
         if (hue < 0 || hues.Count == 0) return null;
@@ -97,6 +143,21 @@ public static class TileAnalyzer
             if (d < bestDist) { bestDist = d; best = code; }
         }
         return bestDist <= HueTolerance ? best : null;
+    }
+
+    /// <summary>容差内没有品质时取最近的色相。只给「补漏格」兜底用：
+    /// 结算截图会被整体压暗，C 的绿底可能偏到 80°，但离任何一个品质都比别人近。</summary>
+    public static string? NearestQuality(double hue, IReadOnlyDictionary<string, double> hues)
+    {
+        if (hue < 0 || hues.Count == 0) return null;
+        string? best = null;
+        var bestDist = double.MaxValue;
+        foreach (var (code, h) in hues)
+        {
+            var d = HueDistance(hue, h);
+            if (d < bestDist) { bestDist = d; best = code; }
+        }
+        return best;
     }
 
     private static void DetectColored(Grid grid, IReadOnlyDictionary<string, double> hues, BoardResult result,
@@ -145,10 +206,17 @@ public static class TileAnalyzer
             // 灰白色的石头、白剪影也会把中位色相带偏，所以只在「高饱和像素」里取色相众数。
             var mh = DominantHue(hue, sat, w, h, aligned.X, aligned.Y, aligned.W, aligned.H);
             var quality = MatchQuality(mh, hues);
+            // 备选品质：四角底色。边带被大图案占满时（1x1 小格最典型，如丹砂衔翎）会判错，
+            // 只在主品质候选池为空时用它重试。不能反过来当主判据——历史上四角会吃到左下角
+            // 的类型小图标，整批老截图识别率会崩。
+            var cornerHue = CornerHue(hue, sat, w, aligned.X, aligned.Y,
+                Math.Min(w, aligned.X + aligned.W), Math.Min(h, aligned.Y + aligned.H));
+            var altQuality = cornerHue >= 0 ? MatchQuality(cornerHue, hues) : null;
             var item = new PlacedItem
             {
                 Col = col, Row = row, SpanCols = sc, SpanRows = sr,
-                Quality = quality, Hue = mh, Bbox = aligned,
+                Quality = quality, AltQuality = altQuality == quality ? null : altQuality,
+                Hue = mh, Bbox = aligned,
             };
             MarkCells(result, col, row, sc, sr, 1);
             result.Items.Add(item);

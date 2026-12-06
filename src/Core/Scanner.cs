@@ -97,8 +97,9 @@ public static class Scanner
         // 这是拿到单件级数据的唯一入口（局内只有白剪影，认不出）。
         if (kind == BoardKind.Settlement)
         {
-            RecognizeItems(bgr, board, pool);
+            // 先补漏格再匹配：补出来的 1×1 也要走一遍图案匹配，否则永远是一块没名字的「?」。
             PatchUncoveredCells(bgr, board, qualityHues);
+            RecognizeItems(bgr, board, pool);
         }
 
         // 画面必须真的是「一整个盲盒」：
@@ -243,17 +244,29 @@ public static class Scanner
                 var cy = (int)(grid.Y0 + (r + 0.5) * grid.PitchY);
                 if (cx < 1 || cy < 1 || cx >= bgr.Cols - 1 || cy >= bgr.Rows - 1) continue;
 
-                var px = hsv.At<Vec3b>(cy, cx);
-                var sat = px.Item1 / 255.0;
-                var val = px.Item2 / 255.0;
-                if (sat <= 0.35 || val <= 0.25) continue;   // 黑格 / 灰块不补
-
-                var hue = px.Item0 * 2.0;
-                var quality = TileAnalyzer.MatchQuality(hue, qualityHues);
-                if (quality is null) continue;
-
                 var x = (int)(grid.X0 + c * grid.PitchX);
                 var y = (int)(grid.Y0 + r * grid.PitchY);
+                var cw = (int)grid.PitchX;
+                var ch = (int)grid.PitchY;
+
+                // 品质先看四角：补块多半是 1×1 小格，中心正是图案（丹砂衔翎的红瓶子），
+                // 拿中心像素判色会把它判成 Z 品质，候选池整个错位。
+                var cornerHue = CellCornerHue(hsv, x, y, cw, ch, bgr.Cols, bgr.Rows);
+                var px = hsv.At<Vec3b>(cy, cx);
+                if (px.Item1 / 255.0 <= 0.35 || px.Item2 / 255.0 <= 0.25) continue; // 黑格 / 灰块不补
+                var centerHue = px.Item0 * 2.0;
+                // 四角常常落在图案的暗部（底色只在最外一圈），认不出品质时退回中心像素。
+                var cornerQuality = cornerHue >= 0 ? TileAnalyzer.MatchQuality(cornerHue, qualityHues) : null;
+                var centerQuality = TileAnalyzer.MatchQuality(centerHue, qualityHues);
+                // 结算截图整体偏暗，C 的绿底会偏到 80° 左右、掉出容差；补格本来就没被识别到，
+                // 宁可给「最接近的品质」也不要漏——漏了这一格就永远是一个没有名字的「?」。
+                var quality = cornerQuality
+                              ?? (cornerHue >= 0 ? TileAnalyzer.NearestQuality(cornerHue, qualityHues) : null)
+                              ?? centerQuality
+                              ?? TileAnalyzer.NearestQuality(centerHue, qualityHues);
+                if (quality is null) continue;
+                var altQuality = quality == cornerQuality ? centerQuality : cornerQuality;
+                var hue = quality == cornerQuality ? cornerHue : centerHue;
                 board.Items.Add(new PlacedItem
                 {
                     Col = c,
@@ -261,12 +274,39 @@ public static class Scanner
                     SpanCols = 1,
                     SpanRows = 1,
                     Quality = quality,
+                    AltQuality = altQuality == quality ? null : altQuality,
                     Hue = hue,
                     OutlineKnown = true,
-                    Bbox = (x, y, (int)grid.PitchX, (int)grid.PitchY),
+                    Bbox = (x, y, cw, ch),
                 });
                 covered[r, c] = true;
             }
+    }
+
+    /// <summary>格子四角各取一小块，统计高饱和像素的色相众数；样本不够返回 -1。</summary>
+    private static double CellCornerHue(
+        Mat hsv, int x, int y, int cw, int ch, int width, int height)
+    {
+        var box = Math.Clamp(Math.Min(cw, ch) / 4, 3, 8);
+        var bins = new int[36];
+        var total = 0;
+        var corners = new[] { (0, 0), (cw - box, 0), (0, ch - box), (cw - box, ch - box) };
+        foreach (var (ox, oy) in corners)
+            for (var yy = y + oy; yy < y + oy + box; yy++)
+                for (var xx = x + ox; xx < x + ox + box; xx++)
+                {
+                    if (xx < 0 || yy < 0 || xx >= width || yy >= height) continue;
+                    var p = hsv.At<Vec3b>(yy, xx);
+                    if (p.Item1 / 255.0 < 0.35 || p.Item2 / 255.0 < 0.25) continue;
+                    bins[Math.Min(35, (int)(p.Item0 * 2.0 / 10.0))]++;
+                    total++;
+                }
+
+        if (total < 12) return -1;
+        var best = 0;
+        for (var i = 1; i < 36; i++)
+            if (bins[i] > bins[best]) best = i;
+        return best * 10.0 + 5.0;
     }
     public static void RecognizeItems(Mat bgr, BoardResult board, IReadOnlyList<Item> pool)
     {
@@ -278,8 +318,25 @@ public static class Scanner
             var candidates = Valuation.ByQualityAndSize(pool.ToList(), observation);
             if (candidates.Count == 0)
             {
+                // 主品质判错时会直接空池：1×1 小格的图标常常占满整格，边带采到的其实是图案色
+                // （丹砂衔翎是红色图标、C 品质，被采成 Z）。四角底色推出备选品质后再查一次。
+                if (item.AltQuality is { } alt && alt != item.Quality)
+                {
+                    var altObs = new Observation
+                    {
+                        Quality = alt,
+                        Category = observation.Category,
+                        Width = observation.Width,
+                        Height = observation.Height,
+                        Note = observation.Note,
+                    };
+                    candidates = Valuation.ByQualityAndSize(pool.ToList(), altObs);
+                    if (candidates.Count > 0) item.Quality = alt;
+                }
+
                 // 品质或尺寸判错时严格过滤会得到空池，逐级放宽一次，避免整块识别不出来。
-                candidates = Valuation.FilterCandidates(pool.ToList(), observation);
+                if (candidates.Count == 0)
+                    candidates = Valuation.FilterCandidates(pool.ToList(), observation);
                 if (candidates.Count > 60) candidates = candidates.Take(60).ToList();
             }
             if (candidates.Count == 0) continue;
@@ -295,6 +352,68 @@ public static class Scanner
             else if (match.Hint is { } hint)
             {
                 item.ItemName = hint;
+            }
+        }
+
+        MergeAdjacentUnrecognized(bgr, board, pool);
+    }
+
+    /// <summary>
+    /// 两个都没认出来的小块并排贴着时，很可能本来是同一件（图案把中间的底色切断，
+    /// 于是被 DetectColored 拆成两块，比如「钴磁」2×2 被拆成两个 1×2）。
+    /// 合并成一个更大的块再匹配一次，只有真的能认出具体藏品才保留合并结果。
+    /// </summary>
+    private static void MergeAdjacentUnrecognized(Mat bgr, BoardResult board, IReadOnlyList<Item> pool)
+    {
+        var items = board.Items;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var a = items[i];
+            if (a.ItemName is not null) continue;
+            for (var j = i + 1; j < items.Count; j++)
+            {
+                var b = items[j];
+                if (b.ItemName is not null) continue;
+                if (a.Quality != b.Quality || !a.OutlineKnown || !b.OutlineKnown) continue;
+
+                int col, row, sc, sr;
+                if (a.Row == b.Row && a.SpanRows == b.SpanRows && a.Col + a.SpanCols == b.Col)
+                {
+                    col = a.Col; row = a.Row; sc = a.SpanCols + b.SpanCols; sr = a.SpanRows;
+                }
+                else if (a.Col == b.Col && a.SpanCols == b.SpanCols && a.Row + a.SpanRows == b.Row)
+                {
+                    col = a.Col; row = a.Row; sc = a.SpanCols; sr = a.SpanRows + b.SpanRows;
+                }
+                else
+                {
+                    continue;
+                }
+
+                var x1 = Math.Min(a.Bbox.X, b.Bbox.X);
+                var y1 = Math.Min(a.Bbox.Y, b.Bbox.Y);
+                var x2 = Math.Max(a.Bbox.X + a.Bbox.W, b.Bbox.X + b.Bbox.W);
+                var y2 = Math.Max(a.Bbox.Y + a.Bbox.H, b.Bbox.Y + b.Bbox.H);
+                var union = new PlacedItem
+                {
+                    Col = col, Row = row, SpanCols = sc, SpanRows = sr,
+                    Quality = a.Quality, AltQuality = a.AltQuality,
+                    Hue = a.Hue, OutlineKnown = true,
+                    Bbox = (x1, y1, x2 - x1, y2 - y1),
+                };
+
+                var candidates = Valuation.ByQualityAndSize(pool.ToList(), ToObservation(union));
+                if (candidates.Count == 0) continue;
+                var match = MaskedMatcher.Match(bgr, new Rect(x1, y1, x2 - x1, y2 - y1), candidates);
+                if (match.Item is not { } found) continue;
+
+                union.ItemId = found.AuctionId;
+                union.ItemName = found.Name;
+                union.ItemScore = match.Score;
+                items.RemoveAt(j);
+                items.RemoveAt(i);
+                items.Add(union);
+                return;   // 一次只合并一对，合并后重新走一遍由调用方决定
             }
         }
     }
