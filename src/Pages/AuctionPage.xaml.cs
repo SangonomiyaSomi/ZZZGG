@@ -1497,12 +1497,20 @@ public sealed partial class AuctionPage : Page
         }
 
         // 玩家层：整箱总价值 < 每格平均单价（后者更直接）。一局内这是已知量，
-        // 给 0.80 / 0.85 的权重，模型只用来补齐剩下的部分。
+        // 但「只填了某一行的总价值」只代表那一块的信息，所以权重按手动行覆盖的格数缩放：
+        // 填 1 行 ≈ 0.18，全部行都填 ≈ 0.80。
         double playerBox = 0, playerWeight = 0;
         if (tableValue > 0)
         {
+            var totalCells = _userCellsInput
+                             ?? (scan.Board.Items.Sum(i => i.AreaCells) + (_lastTable?.InferredCells ?? 0));
+            if (totalCells <= 0) totalCells = 100;
+            var manualCells = _rarityRows
+                .Where(r => r.ValueManual || r.ItemsManual)
+                .Sum(r => r.Cells);
+            var share = Math.Clamp((double)manualCells / totalCells, 0, 1);
             playerBox = tableValue;
-            playerWeight = PlayerBoxWeight;
+            playerWeight = PlayerBoxWeight * (0.20 + 0.80 * share);
         }
         if (_avgValueInput is { } perCellValue)
         {
@@ -1928,8 +1936,11 @@ public sealed partial class AuctionPage : Page
         AddCell(grid, 2,
             row.Value > 0 || row.ValueManual ? row.Value.ToString("N0") : I18n.T("ui.unknown"),
             row, "value", row.ValueManual);
+        // 平均单价 = 总价值 ÷ 总件数。只有玩家直接填了平均单价，或者总价值与总件数
+        // 都是玩家自己填的，这个数才是「已知」的；任何一项来自识别，除出来的均价都不可信。
+        var avgKnown = row.AvgManual || (row.ValueManual && row.ItemsManual);
         AddCell(grid, 3,
-            row.Avg > 0 || row.AvgManual ? row.Avg.ToString("N0") : I18n.T("ui.unknown"),
+            avgKnown ? row.Avg.ToString("N0") : I18n.T("ui.unknown"),
             row, "avg", row.AvgManual);
         AddCell(grid, 4,
             row.Cells > 0 || row.CellsManual ? row.Cells.ToString() : I18n.T("ui.unknown"),
@@ -1983,7 +1994,11 @@ public sealed partial class AuctionPage : Page
         {
             "items" => row.Items.ToString(),
             "value" => row.Value.ToString(),
-            "avg" => row.Avg.ToString(),
+            "avg" => row.AvgManual
+                ? row.AvgManualValue.ToString()
+                : row.ValueManual && row.ItemsManual
+                    ? row.Avg.ToString()
+                    : "",
             _ => row.Cells.ToString(),
         };
 
