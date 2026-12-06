@@ -51,6 +51,10 @@ public sealed partial class AuctionPage : Page
     private double _uiExpected, _uiConservative, _uiCap;
     // 估值有没有用到玩家填的表格：uniform = 纯按品质均匀，table_weighted = 用了表格约束
     private string _probabilitySource = "uniform";
+    // 玩家手填数据的权重：一局内他填的是已知量，数据库里的参数只是历史猜测。
+    // 整箱总价值给 0.80，每格平均单价（更直接）给 0.85。
+    private const double PlayerBoxWeight = 0.80;
+    private const double PlayerPerCellWeight = 0.85;
 
     /// <summary>把一帧识别结果压成可序列化的快照。</summary>
     private AuctionCapture Capture(ScanResult scan, (long Low, long High)? reference)
@@ -1432,28 +1436,17 @@ public sealed partial class AuctionPage : Page
         var sum = knownSum + unknownSum * (1 - coverage);
 
         var baseValue = sum > 0 ? sum : fallback;
-        var final = tableValue > 0 ? Math.Max(baseValue, tableValue) : baseValue;
 
-        // 玩家在表格下方填了「每格平均价值」——这是他从竞价信息里看出来的硬数据，
-        // 乘上（他自己判断的，或程序估计的）总格数就直接当整箱估值
-        if (_avgValueInput is { } perCellValue)
-        {
-            var totalCells = _userCellsInput
-                             ?? Math.Max(_minCellsInput ?? 0, _maxCellsInput ?? 0);
-            if (totalCells <= 0)
-            {
-                var revealed = scan.Board.Items.Sum(i => i.AreaCells);
-                totalCells = revealed + (_lastTable?.InferredCells ?? 0);
-            }
-            if (totalCells > 0)
-            {
-                final = (double)perCellValue * totalCells;
-                conservative = final * lowerFactor;
-                cap = final * upperFactor;
-            }
-        }
+        // —— 分层融合 ——
+        // 界面上的数字互相影响，但可信度不同：识别出的藏品价值来自数据库的历史猜测，
+        // 表格约束来自玩家在局内看到的线索，而玩家亲手填的整箱值/每格单价/件数
+        // 在一局内是已知量。所以这里不再用「谁大听谁」的覆盖式逻辑，而是按可信度加权。
+        var model = baseValue;
+        var modelLow = conservative;
+        var modelCap = cap;
 
-        // 表格里填了占格/价值，就把「没揭示的格子里还藏着多少高级藏品」也估进来
+        // 模型层一：表格里填了占格/价值，就把「没揭示的格子里还藏着多少高级藏品」估进来。
+        // 它与基准价模型都是模型推断，等权。
         var hints = _rarityRows
             .Where(r => r.Cells is > 0 || r.Value is > 0)
             .Select(r => new TableHint
@@ -1469,20 +1462,17 @@ public sealed partial class AuctionPage : Page
             scan.Board, _pool.ToList(), hints, StatsData.Current.Mode);
         _lastTable = estimate;
 
-        // 表格给了约束、或者存在被围住的未知块，才用推断结果覆盖
         if (estimate.Expected - estimate.RevealedValue > 1)
         {
             // 手填价与估算的差额，直接补到推断结果上
             var delta = sum - estimate.RevealedValue;
-            final = estimate.Expected + delta;
-            conservative = estimate.Conservative + delta;
-            cap = final * upperFactor;
+            var inferred = estimate.Expected + delta;
+            model = model * 0.5 + inferred * 0.5;
+            modelLow = estimate.Conservative + delta;
         }
 
-        // 表格里手动填了「各品质件数」，就用蒙特卡洛算出真实的分位数，
-        // 替掉上面按 0.55 / 0.8 系数拍出来的保守值和上限
-        // 手填的优先，没填的用识别出来的——之前只把「手填过」的行塞进来，
-        // 于是只填了 S/Z 的时候，C/B/A 的件数被整段丢掉，估值直接偏低。
+        // 模型层二：填了各品质件数就蒙特卡洛，得到该件数下的完整分布，与当前模型等权。
+        // 手填的优先，没填的用识别出来的——只把「手填过」的行塞进来会让没填的品质整段丢掉。
         var counts = _rarityRows
             .Where(r => r.Items > 0)
             .ToDictionary(r => r.Key, r => r.Items);
@@ -1496,14 +1486,54 @@ public sealed partial class AuctionPage : Page
             _lastMonteCarlo = simulation;
             if (simulation is not null)
             {
-                final = simulation.P50;
-                conservative = simulation.P10;
-                cap = simulation.P90;
+                model = model * 0.5 + simulation.P50 * 0.5;
+                modelLow = simulation.P10;
+                modelCap = simulation.P90;
             }
         }
         else
         {
             _lastMonteCarlo = null;
+        }
+
+        // 玩家层：整箱总价值 < 每格平均单价（后者更直接）。一局内这是已知量，
+        // 给 0.80 / 0.85 的权重，模型只用来补齐剩下的部分。
+        double playerBox = 0, playerWeight = 0;
+        if (tableValue > 0)
+        {
+            playerBox = tableValue;
+            playerWeight = PlayerBoxWeight;
+        }
+        if (_avgValueInput is { } perCellValue)
+        {
+            var totalCells = _userCellsInput
+                             ?? Math.Max(_minCellsInput ?? 0, _maxCellsInput ?? 0);
+            if (totalCells <= 0)
+            {
+                var revealed = scan.Board.Items.Sum(i => i.AreaCells);
+                totalCells = revealed + (_lastTable?.InferredCells ?? 0);
+            }
+            if (totalCells > 0)
+            {
+                playerBox = (double)perCellValue * totalCells;
+                playerWeight = PlayerPerCellWeight;
+            }
+        }
+
+        var final = playerWeight > 0
+            ? playerBox * playerWeight + model * (1 - playerWeight)
+            : model;
+
+        // 三档：玩家给了整箱值就围绕它按场次分布展开；否则用模型自己的分布。
+        if (playerWeight > 0)
+        {
+            conservative = final * lowerFactor;
+            cap = final * upperFactor;
+        }
+        else
+        {
+            conservative = modelLow;
+            cap = modelCap;
         }
 
         ExpectedValue.Text = final.ToString("N0");
