@@ -38,6 +38,8 @@ public sealed class PlacedItem
     public int SpanCols { get; set; }
     public int SpanRows { get; set; }
     public string? Quality { get; set; }
+    /// <summary>备选品质：按四角底色推出来的，主品质候选池为空时用来重试。</summary>
+    public string? AltQuality { get; set; }
     public double? Hue { get; set; }
     public bool OutlineKnown { get; set; } = true;
     public (int X, int Y, int W, int H) Bbox { get; set; }
