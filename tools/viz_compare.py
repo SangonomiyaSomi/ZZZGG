@@ -48,5 +48,5 @@ y = pad
 for r in rows:
     out.paste(r, (0, y))
     y += r.height + pad
-out.save(f"{ROOT}\\data\\_viz1.png")
+out.save(f"{ROOT}\\tests\\eval\\viz1.png")
 print("saved", out.size)
