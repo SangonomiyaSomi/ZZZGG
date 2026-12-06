@@ -21,6 +21,7 @@ internal static class Program
         if (args.Contains("--replay")) return ReplayMain();
         if (args.Contains("--trace")) return TraceMain(args);
         Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
+        if (args.Contains("--blindbox")) return BlindBoxMain();
 
         var dbPath = Path.Combine(_root, "ZZZGG.accdb");
         if (!File.Exists(dbPath))
@@ -308,6 +309,33 @@ internal static class Program
     }
 
     /// <summary>只看历史归档里「打问号 / 空名」的块，统计新算法能否给出名字。</summary>
+    /// <summary>打印 tbBlindBox 的场次模型并做一次「基准价 → 分位」自检。</summary>
+    private static int BlindBoxMain()
+    {
+        Console.WriteLine("root = " + _root);
+        Console.WriteLine("db   = " + (Database.Find() ?? "(未找到)"));
+
+        foreach (var pair in BlindBoxModels.All.OrderBy(p => p.Key))
+        {
+            var m = pair.Value;
+            Console.WriteLine(
+                $"{m.ModeId,-8} K={m.K:0.00} σ={m.LogSigma:0.00} N={m.SampleCount,-3} " +
+                $"中位={m.MedianBox:N0}  P10=×{BlindBoxModels.LowerFactor(m.ModeId):0.00}  " +
+                $"P90=×{BlindBoxModels.UpperFactor(m.ModeId):0.00}");
+        }
+
+        foreach (var pair in BlindBoxModels.All.OrderBy(p => p.Key))
+        {
+            var m = pair.Value;
+            var median = 1_000_000 * m.K;
+            Console.WriteLine(
+                $"{m.ModeId,-8} 基准 1,000,000 → P10 {median * BlindBoxModels.LowerFactor(m.ModeId):N0}" +
+                $"  P50 {median:N0}  P90 {median * BlindBoxModels.UpperFactor(m.ModeId):N0}");
+        }
+
+        return 0;
+    }
+
     private static int QuestionsMain()
     {
         Environment.SetEnvironmentVariable("DUKE_ROOT", _root);

@@ -92,4 +92,41 @@ public static class Database
         }
         return hues;
     }
+
+    /// <summary>
+    /// 场次级盲盒价值模型（tbBlindBox）。老库没有这张表，读失败由调用方退回内置参数。
+    /// </summary>
+    public static List<BlindBoxModel> LoadBlindBoxModels(string path)
+    {
+        const string sql = """
+            SELECT ModeId, K, LogSigma, MedianBox, SampleCount
+            FROM tbBlindBox
+            """;
+
+        var models = new List<BlindBoxModel>();
+        using var conn = new OleDbConnection(ConnectionString(path));
+        conn.Open();
+        using var cmd = new OleDbCommand(sql, conn);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var mode = reader.IsDBNull(0) ? "" : reader.GetString(0).Trim();
+            if (mode.Length == 0) continue;
+
+            var k = reader.IsDBNull(1) ? 0 : Convert.ToDouble(reader.GetValue(1));
+            var sigma = reader.IsDBNull(2) ? -1 : Convert.ToDouble(reader.GetValue(2));
+            // 只接受物理上说得通的参数，脏数据宁可不用
+            if (k <= 0.05 || k > 100 || sigma < 0 || sigma > 3) continue;
+
+            models.Add(new BlindBoxModel
+            {
+                ModeId = mode,
+                K = k,
+                LogSigma = sigma,
+                MedianBox = reader.IsDBNull(3) ? 0 : Convert.ToDouble(reader.GetValue(3)),
+                SampleCount = reader.IsDBNull(4) ? 0 : Convert.ToInt32(reader.GetValue(4)),
+            });
+        }
+        return models;
+    }
 }

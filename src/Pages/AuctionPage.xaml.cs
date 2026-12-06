@@ -167,6 +167,20 @@ public sealed partial class AuctionPage : Page
     }
     private Dictionary<string, double> _valueScale = new();
 
+    /// <summary>藏品 ID → 数据库基准价，认出具体藏品时直接把真实价值算出来。</summary>
+    private Dictionary<int, double> _poolValueById = new();
+
+    /// <summary>
+    /// 这一格认出具体藏品时，真实价值 = 基准价 × 场次倍数（tbBlindBox.K）；
+    /// 认不出来返回 null，交给候选池期望去估。
+    /// </summary>
+    private double? KnownValue(PlacedItem item)
+    {
+        if (item.ItemId is not { } id) return null;
+        if (!_poolValueById.TryGetValue(id, out var value) || value <= 0) return null;
+        return value * BlindBoxModels.K(StatsData.Current.Mode);
+    }
+
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
     private readonly HashSet<string> _knownCells = new();
     private readonly Dictionary<string, string> _qualityOverrides = new();
@@ -334,7 +348,12 @@ public sealed partial class AuctionPage : Page
             try
             {
                 var db = Database.Find();
-                _pool = db is null ? new List<Item>() : Database.LoadItems(db);
+                var loadedPool = db is null ? new List<Item>() : Database.LoadItems(db);
+                var valueById = new Dictionary<int, double>(loadedPool.Count);
+                foreach (var p in loadedPool)
+                    if (p.Value > 0) valueById[p.AuctionId] = p.Value;
+                _pool = loadedPool;
+                _poolValueById = valueById;
                 _hues = db is null ? new Dictionary<string, double>() : Database.LoadQualityHues(db);
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -1260,15 +1279,41 @@ public sealed partial class AuctionPage : Page
     private (double Final, double Conservative, double Cap) UpdateExpected(
         ScanResult scan, double fallback, double tableValue, double conservative, double cap)
     {
-        double sum = 0;
+        var mode = StatsData.Current.Mode;
+        // 上下限不再拍 0.75/1.25，而是该场次历史上真实箱值的 P10/P90（对数正态）
+        var upperFactor = BlindBoxModels.UpperFactor(mode);
+        var lowerFactor = BlindBoxModels.LowerFactor(mode);
+
+        // 认出来的格子用真实价值，认不出的用候选池期望。覆盖率越高越信前者：
+        // 覆盖率 100% 时完全不信池期望（池期望在认出大半之后会系统性偏高）。
+        double knownSum = 0, unknownSum = 0;
+        int knownCells = 0, allCells = 0;
         for (var i = 0; i < scan.Board.Items.Count && i < scan.Estimates.Count; i++)
         {
             var item = scan.Board.Items[i];
             var key = $"c{item.Col}r{item.Row}";
-            sum += _knownCells.Contains(key) && _cellValues.TryGetValue(key, out var manual)
-                ? manual
-                : scan.Estimates[i].Expected;
+            allCells += item.AreaCells;
+
+            if (_knownCells.Contains(key) && _cellValues.TryGetValue(key, out var manual))
+            {
+                knownSum += manual;
+                knownCells += item.AreaCells;
+                continue;
+            }
+
+            if (KnownValue(item) is { } known)
+            {
+                knownSum += known;
+                knownCells += item.AreaCells;
+            }
+            else
+            {
+                unknownSum += scan.Estimates[i].Expected;
+            }
         }
+
+        var coverage = allCells > 0 ? (double)knownCells / allCells : 0;
+        var sum = knownSum + unknownSum * (1 - coverage);
 
         var baseValue = sum > 0 ? sum : fallback;
         var final = tableValue > 0 ? Math.Max(baseValue, tableValue) : baseValue;
@@ -1287,8 +1332,8 @@ public sealed partial class AuctionPage : Page
             if (totalCells > 0)
             {
                 final = (double)perCellValue * totalCells;
-                conservative = final * 0.75;
-                cap = final * 1.25;
+                conservative = final * lowerFactor;
+                cap = final * upperFactor;
             }
         }
 
@@ -1315,7 +1360,7 @@ public sealed partial class AuctionPage : Page
             var delta = sum - estimate.RevealedValue;
             final = estimate.Expected + delta;
             conservative = estimate.Conservative + delta;
-            cap = final * 1.25;
+            cap = final * upperFactor;
         }
 
         // 表格里手动填了「各品质件数」，就用蒙特卡洛算出真实的分位数，
@@ -1386,7 +1431,7 @@ public sealed partial class AuctionPage : Page
             _knownCells.Contains($"c{row.Item.Col}r{row.Item.Row}")
                 && _cellValues.TryGetValue($"c{row.Item.Col}r{row.Item.Row}", out var manual)
                 ? manual
-                : row.Estimate.Expected);
+                : KnownValue(row.Item) ?? row.Estimate.Expected);
 
         FilterSummary.Text = string.Format(I18n.T("ui.filter_summary"), visible.Count, ordered.Count);
         FilterSum.Text = $"Σ {visibleSum:N0}";
@@ -1517,7 +1562,7 @@ public sealed partial class AuctionPage : Page
 
             var shown = marked && _cellValues.TryGetValue(cellKey, out var manual)
                 ? manual
-                : (long)row.Estimate.Expected;
+                : (long)(KnownValue(item) ?? row.Estimate.Expected);
             var value = new TextBlock
             {
                 Text = shown.ToString("N0"),
