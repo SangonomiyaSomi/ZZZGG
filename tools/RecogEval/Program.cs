@@ -1,0 +1,460 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using DukeApp.Core;
+using OpenCvSharp;
+
+namespace RecogEval;
+
+internal static class Program
+{
+    private static string _root = "";
+
+    private static int Main(string[] args)
+    {
+        _root = FindRoot();
+        if (args.Contains("--masked")) return MaskedMain();
+        if (args.Contains("--questions")) return QuestionsMain();
+        if (args.Contains("--trace")) return TraceMain(args);
+        Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
+
+        var dbPath = Path.Combine(_root, "ZZZGG.accdb");
+        if (!File.Exists(dbPath))
+        {
+            Console.Error.WriteLine("找不到数据库: " + dbPath);
+            return 2;
+        }
+
+        Console.WriteLine("root = " + _root);
+        var pool = Database.LoadItems(dbPath);
+        Console.WriteLine($"pool = {pool.Count} items");
+
+        var history = args.Length > 0 ? args[0] : Path.Combine(_root, "data", "history");
+        var csvPath = Path.Combine(_root, "data", "_eval_baseline.csv");
+        var rows = new List<EvalRow>();
+        var samples = 0;
+
+        foreach (var json in Directory.GetFiles(history, "settle-*.json").OrderBy(f => f))
+        {
+            var stem = Path.GetFileNameWithoutExtension(json);
+            var png = Path.ChangeExtension(json, ".png");
+            if (!File.Exists(png))
+            {
+                Console.WriteLine($"skip(no png) {stem}");
+                continue;
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(json, Encoding.UTF8));
+            using var mat = Cv2.ImRead(png, ImreadModes.Color);
+            if (mat.Empty())
+            {
+                Console.WriteLine($"skip(bad png) {stem}");
+                continue;
+            }
+
+            var (grid, items) = ReadBoard(doc);
+            samples++;
+
+            // 1) 用历史 bbox/品质重放当前算法，验证是否与归档一致
+            var replay = new BoardResult { Grid = grid };
+            foreach (var it in items) replay.Items.Add(Clone(it));
+            Scanner.RecognizeItems(mat, replay, pool);
+
+            // 2) 逐块对照 correctedName
+            for (var i = 0; i < items.Count; i++)
+            {
+                var orig = items[i];
+                var rep = replay.Items[i];
+                var gt = orig.CorrectedName;
+                var gtIsFake = gt is not null && gt.Contains("[不存在]");
+                if (gtIsFake) continue;
+                if (string.IsNullOrWhiteSpace(gt)) continue;
+
+                var quality = orig.CorrectedQuality ?? orig.Quality;
+                var obs = new Observation
+                {
+                    Quality = quality,
+                    Width = orig.OutlineKnown ? orig.SpanCols : null,
+                    Height = orig.OutlineKnown ? orig.SpanRows : null,
+                };
+                var cands = Valuation.ByQualityAndSize(pool, obs);
+                var scores = new List<(Item Item, double Score)>();
+                if (cands.Count > 0)
+                {
+                    scores = TemplateMatcher.Explain(mat, new Rect(orig.Bbox.X, orig.Bbox.Y, orig.Bbox.W, orig.Bbox.H), cands);
+                }
+
+                rows.Add(new EvalRow
+                {
+                    Stem = stem,
+                    Col = orig.Col,
+                    Row = orig.Row,
+                    Span = $"{orig.SpanCols}x{orig.SpanRows}",
+                    Quality = orig.Quality,
+                    CorrectedQuality = orig.CorrectedQuality,
+                    Gt = gt,
+                    Auto = rep.ItemName,
+                    AutoId = rep.ItemId,
+                    AutoScore = rep.ItemScore,
+                    JsonScore = orig.ItemScore,
+                    PoolCount = cands.Count,
+                    PatchOk = scores.Count > 0,
+                    Top1 = scores.Count > 0 ? scores[0].Item.Name : "",
+                    Top1Score = scores.Count > 0 ? scores[0].Score : 0,
+                    Top2 = scores.Count > 1 ? scores[1].Item.Name : "",
+                    Top2Score = scores.Count > 1 ? scores[1].Score : 0,
+                    Top3 = scores.Count > 2 ? scores[2].Item.Name : "",
+                    Top3Score = scores.Count > 2 ? scores[2].Score : 0,
+                    JsonAuto = orig.ItemName,
+                    Verdict = Verdict(rep.ItemName, gt),
+                });
+            }
+        }
+
+        // 输出 CSV
+        var sb = new StringBuilder();
+        sb.AppendLine("stem,col,row,span,quality,correctedQuality,gt,auto,autoId,autoScore,jsonScore,poolCount,patchOk,top1,top1Score,top2,top2Score,top3,top3Score,verdict");
+        foreach (var r in rows)
+        {
+            sb.AppendLine(string.Join(',', new[]
+            {
+                Esc(r.Stem), r.Col.ToString(), r.Row.ToString(), r.Span, r.Quality ?? "?",
+                r.CorrectedQuality ?? "", Esc(r.Gt), Esc(r.Auto), r.AutoId?.ToString() ?? "",
+                F(r.AutoScore), F(r.JsonScore), r.PoolCount.ToString(), r.PatchOk ? "1" : "0",
+                Esc(r.Top1), F(r.Top1Score), Esc(r.Top2), F(r.Top2Score), Esc(r.Top3), F(r.Top3Score), r.Verdict,
+            }));
+        }
+        File.WriteAllText(csvPath, sb.ToString(), new UTF8Encoding(false));
+        Console.WriteLine($"samples = {samples}, gt blocks = {rows.Count}, csv = {csvPath}");
+
+        // 汇总
+        Console.WriteLine();
+        Console.WriteLine("== verdict ==");
+        foreach (var g in rows.GroupBy(r => r.Verdict).OrderByDescending(g => g.Count()))
+            Console.WriteLine($"{g.Key,-10} {g.Count(),4}  ({g.Count() * 100.0 / Math.Max(1, rows.Count):F1}%)");
+
+        Console.WriteLine();
+        Console.WriteLine("== 空名(score=0) 分布 ==");
+        foreach (var g in rows.Where(r => r.Verdict == "empty").GroupBy(r => r.Gt).OrderByDescending(g => g.Count()).Take(30))
+            Console.WriteLine($"{g.Count(),4}  {g.Key}");
+
+        Console.WriteLine();
+        Console.WriteLine("== 空名原因: pool空 vs patch失败 ==");
+        var empty = rows.Where(r => r.Verdict == "empty").ToList();
+        Console.WriteLine($"pool=0: {empty.Count(r => r.PoolCount == 0)}  patch-fail: {empty.Count(r => r.PoolCount > 0 && !r.PatchOk)}  scored: {empty.Count(r => r.PatchOk)}");
+
+        Console.WriteLine();
+        Console.WriteLine("== hint 错误分布（问号但名字不对）==");
+        foreach (var g in rows.Where(r => r.Verdict == "badhint").GroupBy(r => $"{r.Gt} <- {r.Auto}").OrderByDescending(g => g.Count()).Take(30))
+            Console.WriteLine($"{g.Count(),4}  {g.Key}");
+
+        Console.WriteLine();
+        Console.WriteLine("== id错误（自动认出但名字不对）==");
+        foreach (var r in rows.Where(r => r.Verdict == "badid").Take(40))
+            Console.WriteLine($"{r.Stem} {r.Col},{r.Row} {r.Span} q={r.Quality} gt={r.Gt} auto={r.Auto}({r.AutoScore:F3}) top1={r.Top1}({r.Top1Score:F3})");
+
+        Console.WriteLine();
+        Console.WriteLine("== 问号但 top1 本身是对的（可救）==");
+        var savable = rows.Where(r => r.Verdict == "badhint" || r.Verdict == "empty")
+            .Where(r => r.Top1.Length > 0 && NameMatches(r.Top1, r.Gt)).ToList();
+        Console.WriteLine($"gt 块 {rows.Count} 中，top1 正确但未采纳: {savable.Count}");
+        foreach (var g in savable.GroupBy(r => r.Gt).OrderByDescending(g => g.Count()).Take(20))
+            Console.WriteLine($"{g.Count(),4}  {g.Key}  (示例 score={g.First().Top1Score:F3})");
+
+        // baseline 一致性检查：历史归档的 itemName 与重放是否一致
+        var mismatch = rows.Count(r => !string.Equals(r.Auto, r.JsonAuto, StringComparison.Ordinal));
+        Console.WriteLine();
+        Console.WriteLine($"== replay 与归档 itemName 不一致: {mismatch} / {rows.Count} ==");
+        return 0;
+    }
+
+    private static int MaskedMain()
+    {
+        Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
+        var pool = Database.LoadItems(Path.Combine(_root, "ZZZGG.accdb"));
+        Console.WriteLine($"pool = {pool.Count}");
+        var history = Path.Combine(_root, "data", "history");
+        var outCsv = Path.Combine(_root, "data", "_eval_masked.csv");
+        var sb = new StringBuilder();
+        sb.AppendLine("stem,col,row,span,quality,gt,pool,m1,m1score,m1ccorr,m2,m2score,m3,m3score,hit");
+        int total = 0, hit = 0, hintHit = 0, wrongHit = 0, nothingHit = 0;
+        foreach (var json in Directory.GetFiles(history, "settle-*.json").OrderBy(f => f))
+        {
+            var stem = Path.GetFileNameWithoutExtension(json);
+            var png = Path.ChangeExtension(json, ".png");
+            if (!File.Exists(png)) continue;
+            using var doc = JsonDocument.Parse(File.ReadAllText(json, Encoding.UTF8));
+            using var mat = Cv2.ImRead(png, ImreadModes.Color);
+            if (mat.Empty()) continue;
+            var (_, items) = ReadBoard(doc);
+            foreach (var s in items)
+            {
+                if (string.IsNullOrWhiteSpace(s.CorrectedName) || s.CorrectedName.Contains("[不存在]")) continue;
+                var obs = new Observation
+                {
+                    Quality = s.CorrectedQuality ?? s.Quality,
+                    Width = s.OutlineKnown ? s.SpanCols : null,
+                    Height = s.OutlineKnown ? s.SpanRows : null,
+                };
+                var cands = Valuation.ByQualityAndSize(pool, obs);
+                var cellRect = new Rect(s.Bbox.X, s.Bbox.Y, s.Bbox.W, s.Bbox.H);
+                var scores = DukeApp.Core.MaskedMatcher.Rank(mat, cellRect, cands);
+                var decision = DukeApp.Core.MaskedMatcher.Match(mat, cellRect, cands);
+                total++;
+                var ok = decision.Item is { } got && NameMatchesAny(got, s.CorrectedName);
+                var hintOk = !ok && decision.Hint is { } h && NameMatches(h.TrimEnd('?'), s.CorrectedName);
+                var wrongName = !ok && decision.Item is not null;
+                if (ok) hit++;
+                else if (hintOk) hintHit++;
+                else if (wrongName) wrongHit++;
+                else nothingHit++;
+                string N(int i) => scores.Count > i ? Esc(scores[i].Item.Name) : "";
+                string S(int i) => scores.Count > i ? F(scores[i].Score.Sim) : "";
+                string C(int i) => scores.Count > i ? F(scores[i].Score.Ccorr) : "";
+                var gtRank = scores.FindIndex(x => NameMatchesAny(x.Item, s.CorrectedName));
+                var gtInfo = gtRank >= 0
+                    ? $"gtRank={gtRank}({F(scores[gtRank].Score.Sim)} k={scores[gtRank].Score.Scale:F2} loc={scores[gtRank].Score.Loc.X},{scores[gtRank].Score.Loc.Y} ncc={F(scores[gtRank].Score.Ncc)})"
+                    : "gtRank=-";
+                var verdict = ok ? "HIT" : hintOk ? "HINT" : wrongName ? "WRONG" : "NONE";
+                sb.AppendLine(string.Join(',', new[]
+                {
+                    Esc(stem), s.Col.ToString(), s.Row.ToString(), $"{s.SpanCols}x{s.SpanRows}",
+                    s.Quality ?? "?", Esc(s.CorrectedName), cands.Count.ToString(),
+                    N(0), S(0), C(0), N(1), S(1), N(2), S(2), ok ? "1" : "0",
+                }));
+                Console.WriteLine($"{stem} {s.Col},{s.Row} {s.SpanCols}x{s.SpanRows} q={s.Quality} b={scores[0].Score.Blend:F3} gt={s.CorrectedName} cand={cands.Count} -> {N(0)}({S(0)},k={F(scores[0].Score.Scale)},cc={C(0)}) | {N(1)}({S(1)}) | {N(2)}({S(2)}) {gtInfo} {verdict} got={decision.Item?.Name ?? "-"}/{decision.Hint ?? "-"}");
+            }
+        }
+        File.WriteAllText(outCsv, sb.ToString(), new UTF8Encoding(false));
+        Console.WriteLine($"\nhit={hit} hint={hintHit} wrong={wrongHit} none={nothingHit} / {total}, csv = {outCsv}");
+        return 0;
+    }
+
+    /// <summary>只看历史归档里「打问号 / 空名」的块，统计新算法能否给出名字。</summary>
+    private static int QuestionsMain()
+    {
+        Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
+        var pool = Database.LoadItems(Path.Combine(_root, "ZZZGG.accdb"));
+        var history = Path.Combine(_root, "data", "history");
+        var sb = new StringBuilder();
+        sb.AppendLine("stem,col,row,span,quality,history,result,got,score,hint");
+        int total = 0, named = 0, hinted = 0, none = 0, noPool = 0;
+        foreach (var json in Directory.GetFiles(history, "settle-*.json").OrderBy(f => f))
+        {
+            var stem = Path.GetFileNameWithoutExtension(json);
+            var png = Path.ChangeExtension(json, ".png");
+            if (!File.Exists(png)) continue;
+            using var doc = JsonDocument.Parse(File.ReadAllText(json, Encoding.UTF8));
+            using var mat = Cv2.ImRead(png, ImreadModes.Color);
+            if (mat.Empty()) continue;
+            var (_, items) = ReadBoard(doc);
+            foreach (var s in items)
+            {
+                var old = s.ItemName ?? "";
+                var isQuestion = old.Length == 0 || old.EndsWith("?");
+                if (!isQuestion) continue;
+                if (s.Quality is null || !s.OutlineKnown) continue;
+
+                var obs = new Observation { Quality = s.Quality, Width = s.SpanCols, Height = s.SpanRows };
+                var cands = Valuation.ByQualityAndSize(pool.ToList(), obs);
+                if (cands.Count == 0)
+                {
+                    cands = Valuation.FilterCandidates(pool.ToList(), obs);
+                    if (cands.Count > 60) cands = cands.Take(60).ToList();
+                }
+                total++;
+                if (cands.Count == 0) { noPool++; continue; }
+                var rect = new Rect(s.Bbox.X, s.Bbox.Y, s.Bbox.W, s.Bbox.H);
+                var d = DukeApp.Core.MaskedMatcher.Match(mat, rect, cands);
+                var result = d.Item is not null ? "named" : d.Hint is not null ? "hinted" : "none";
+                if (d.Item is not null) named++;
+                else if (d.Hint is not null) hinted++;
+                else none++;
+                sb.AppendLine(string.Join(',', new[]
+                {
+                    Esc(stem), s.Col.ToString(), s.Row.ToString(), $"{s.SpanCols}x{s.SpanRows}",
+                    s.Quality ?? "?", Esc(old), result, Esc(d.Item?.Name ?? "-"), F(d.Score), Esc(d.Hint ?? "-"),
+                }));
+                Console.WriteLine($"{stem} {s.Col},{s.Row} {s.SpanCols}x{s.SpanRows} q={s.Quality} old={old} -> {result} {d.Item?.Name ?? d.Hint ?? "-"} ({d.Score:F3}) cand={cands.Count}");
+            }
+        }
+        File.WriteAllText(Path.Combine(_root, "data", "_eval_questions.csv"), sb.ToString(), new UTF8Encoding(false));
+        Console.WriteLine($"\nquestions total={total} named={named} hinted={hinted} none={none} noPool={noPool}");
+        return 0;
+    }
+
+    private static int TraceMain(string[] args)
+    {
+        Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
+        var pool = Database.LoadItems(Path.Combine(_root, "ZZZGG.accdb"));
+        var stem = args[1];
+        var col = int.Parse(args[2]);
+        var row = int.Parse(args[3]);
+        var json = Path.Combine(_root, "data", "history", stem + ".json");
+        var png = Path.Combine(_root, "data", "history", stem + ".png");
+        using var doc = JsonDocument.Parse(File.ReadAllText(json, Encoding.UTF8));
+        using var mat = Cv2.ImRead(png, ImreadModes.Color);
+        var (_, items) = ReadBoard(doc);
+        var s = items.First(i => i.Col == col && i.Row == row);
+        var obs = new Observation
+        {
+            Quality = s.CorrectedQuality ?? s.Quality,
+            Width = s.OutlineKnown ? s.SpanCols : null,
+            Height = s.OutlineKnown ? s.SpanRows : null,
+        };
+        var cands = Valuation.ByQualityAndSize(pool, obs);
+        Console.WriteLine($"gt={s.CorrectedName} q={obs.Quality} {s.SpanCols}x{s.SpanRows} bbox={s.Bbox} cand={cands.Count}");
+        var rect = new Rect(s.Bbox.X, s.Bbox.Y, s.Bbox.W, s.Bbox.H);
+        using (var cm = new Mat(mat, rect).Clone()) Console.WriteLine("anchor=" + (MaskedEval.ForegroundBox(cm)?.ToString() ?? "null"));
+        var rows = cands.Select(c => (c, DukeApp.Core.MaskedMatcher.TraceOne(mat, rect, c)))
+            .OrderByDescending(t => t.Item2.Blend).ToList();
+        foreach (var (c, m) in rows.Take(12))
+            Console.WriteLine($"{(NameMatchesAny(c, s.CorrectedName) ? "*" : " ")} {c.DisplayName,-26} sim={m.Sim:F4} blend={m.Blend:F4} ncc={m.Ncc:F4} hist={m.Hist:F4} cc={m.Ccorr:F4} k={m.Scale:F2} loc={m.Loc.X},{m.Loc.Y}");
+        return 0;
+    }
+
+    private static (Grid Grid, List<SampleItem> Items) ReadBoard(JsonDocument doc)
+    {
+        var g = doc.RootElement.GetProperty("grid");
+        var grid = new Grid
+        {
+            X0 = g.GetProperty("x0").GetDouble(),
+            Y0 = g.GetProperty("y0").GetDouble(),
+            PitchX = g.GetProperty("pitchX").GetDouble(),
+            PitchY = g.GetProperty("pitchY").GetDouble(),
+            Cols = g.GetProperty("cols").GetInt32(),
+            Rows = g.GetProperty("rows").GetInt32(),
+        };
+        var items = new List<SampleItem>();
+        foreach (var e in doc.RootElement.GetProperty("items").EnumerateArray())
+        {
+            var b = e.GetProperty("bbox");
+            items.Add(new SampleItem
+            {
+                Col = e.GetProperty("col").GetInt32(),
+                Row = e.GetProperty("row").GetInt32(),
+                SpanCols = e.GetProperty("spanCols").GetInt32(),
+                SpanRows = e.GetProperty("spanRows").GetInt32(),
+                Quality = Str(e, "quality"),
+                Type = Str(e, "type"),
+                OutlineKnown = e.GetProperty("outlineKnown").GetBoolean(),
+                Bbox = (b.GetProperty("x").GetInt32(), b.GetProperty("y").GetInt32(), b.GetProperty("w").GetInt32(), b.GetProperty("h").GetInt32()),
+                ItemId = e.TryGetProperty("itemId", out var id) && id.ValueKind == JsonValueKind.Number ? id.GetInt32() : null,
+                ItemName = Str(e, "itemName"),
+                ItemScore = e.TryGetProperty("score", out var sc) && sc.ValueKind == JsonValueKind.Number ? sc.GetDouble() : 0,
+                CorrectedName = Str(e, "correctedName"),
+                CorrectedQuality = Str(e, "correctedQuality"),
+            });
+        }
+        return (grid, items);
+    }
+
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static PlacedItem Clone(SampleItem s) => new()
+    {
+        Col = s.Col, Row = s.Row, SpanCols = s.SpanCols, SpanRows = s.SpanRows,
+        Quality = s.Quality, Type = s.Type, OutlineKnown = s.OutlineKnown, Bbox = s.Bbox,
+        ItemId = s.ItemId, ItemName = s.ItemName, ItemScore = s.ItemScore,
+    };
+
+    /// <summary>去掉不可见字符、统一分隔符、去掉 -Lv.NN 后缀。</summary>
+    private static string Norm(string name)
+    {
+        var n = name.Trim().TrimEnd('?');
+        n = Regex.Replace(n, "[\u200B-\u200D\uFEFF]", "");
+        n = n.Replace('·', '-');
+        n = Regex.Replace(n, @"-Lv\.\d+$", "");
+        n = n.Replace(" ", "");
+        return n.ToLowerInvariant();
+    }
+
+    private static string StripGrade(string n) =>
+        n.Replace("基础", "").Replace("进阶", "").Replace("特化", "").Replace("高阶", "").Replace("传奇", "");
+
+    private static bool NameMatches(string? auto, string gt)
+    {
+        if (string.IsNullOrWhiteSpace(auto)) return false;
+        var a = Norm(auto);
+        var b = Norm(gt);
+        if (a == b) return true;
+        return StripGrade(a) == StripGrade(b) && StripGrade(b).Length > 0;
+    }
+
+    private static bool NameMatchesAny(Item item, string gt) =>
+        NameMatches(item.Name, gt) || NameMatches(item.DisplayName, gt);
+
+    private static string Verdict(string? auto, string gt)
+    {
+        if (string.IsNullOrWhiteSpace(auto)) return "empty";
+        if (auto.EndsWith('?'))
+        {
+            var hint = auto[..^1];
+            return NameMatches(hint, gt) ? "hintok" : "badhint";
+        }
+        return NameMatches(auto, gt) ? "okid" : "badid";
+    }
+
+    private static string F(double v) => v.ToString("0.0000", CultureInfo.InvariantCulture);
+
+    private static string Esc(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        return s.Contains(',') || s.Contains('"') ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
+    }
+
+    private static string FindRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "ZZZGG.accdb"))) return dir.FullName;
+        return Directory.GetCurrentDirectory();
+    }
+
+    private sealed class SampleItem
+    {
+        public int Col { get; init; }
+        public int Row { get; init; }
+        public int SpanCols { get; init; }
+        public int SpanRows { get; init; }
+        public string? Quality { get; init; }
+        public string? Type { get; init; }
+        public bool OutlineKnown { get; init; }
+        public (int X, int Y, int W, int H) Bbox { get; init; }
+        public int? ItemId { get; init; }
+        public string? ItemName { get; init; }
+        public double ItemScore { get; init; }
+        public string? CorrectedName { get; init; }
+        public string? CorrectedQuality { get; init; }
+    }
+
+    private sealed class EvalRow
+    {
+        public string Stem = "";
+        public int Col, Row;
+        public string Span = "";
+        public string? Quality;
+        public string? CorrectedQuality;
+        public string Gt = "";
+        public string? Auto;
+        public string? JsonAuto;
+        public int? AutoId;
+        public double AutoScore;
+        public double JsonScore;
+        public int PoolCount;
+        public bool PatchOk;
+        public string Top1 = "";
+        public double Top1Score;
+        public string Top2 = "";
+        public double Top2Score;
+        public string Top3 = "";
+        public double Top3Score;
+        public string Verdict = "";
+    }
+}
+
+
+
+
