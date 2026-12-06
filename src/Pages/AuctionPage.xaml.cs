@@ -2074,10 +2074,22 @@ public sealed partial class AuctionPage : Page
     private void UpdateTotalsOnly()
     {
         var tableValue = _rarityRows.Sum(r => r.Value);
-        if (tableValue > 0)
+        if (_lastScan is not null)
         {
-            ExpectedValue.Text = tableValue.ToString("N0");
-            StatusText.Text = I18n.T("ui.weighted_hint");
+            // 改了表格里的任何一个数字，都要重走「分层融合」，不能直接把整箱期望
+            // 设成表格总价值——那会让玩家填的 B 行总价值变成整箱期望（v1.2.5 的 bug）。
+            var estimates = _lastScan.Estimates;
+            var advice = Valuation.Advice(estimates);
+            var (expected, conservative, cap) = UpdateExpected(
+                _lastScan, estimates.Sum(e => e.Expected), tableValue,
+                advice.Conservative, advice.BidCap);
+            _uiExpected = expected;
+            _uiConservative = conservative;
+            _uiCap = cap;
+            _probabilitySource = tableValue > 0 ? "table_weighted" : "uniform";
+            ExpectedValue.Text = expected.ToString("N0");
+            LowValue.Text = conservative.ToString("N0");
+            CapValue.Text = cap.ToString("N0");
         }
 
         UpdateCellSummary(_lastScan, _lastScan?.Expected ?? 0);
