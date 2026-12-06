@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>RecogEval</AssemblyName>
+    <RootNamespace>RecogEval</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\src\Core\MaskedMatcher.cs" Link="Core\MaskedMatcher.cs" />
+    <Compile Include="MaskedEval.cs" />
+    <Compile Include="..\..\src\Core\Items.cs" Link="Core\Items.cs" />
+    <Compile Include="..\..\src\Core\Grid.cs" Link="Core\Grid.cs" />
+    <Compile Include="..\..\src\Core\BoardLayout.cs" Link="Core\BoardLayout.cs" />
+    <Compile Include="..\..\src\Core\BoardLocator.cs" Link="Core\BoardLocator.cs" />
+    <Compile Include="..\..\src\Core\TileAnalyzer.cs" Link="Core\TileAnalyzer.cs" />
+    <Compile Include="..\..\src\Core\TypeRecognizer.cs" Link="Core\TypeRecognizer.cs" />
+    <Compile Include="..\..\src\Core\TemplateMatcher.cs" Link="Core\TemplateMatcher.cs" />
+    <Compile Include="..\..\src\Core\Scanner.cs" Link="Core\Scanner.cs" />
+    <Compile Include="..\..\src\Core\Valuation.cs" Link="Core\Valuation.cs" />
+    <Compile Include="..\..\src\Core\Database.cs" Link="Core\Database.cs" />
+    <Compile Include="..\..\src\Services\AppPaths.cs" Link="Services\AppPaths.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OpenCvSharp4" Version="4.10.0.20240616" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.10.0.20240616" />
+    <PackageReference Include="System.Data.OleDb" Version="9.0.0" />
+  </ItemGroup>
+
+</Project>
+
+

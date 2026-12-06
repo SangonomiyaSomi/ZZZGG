@@ -274,11 +274,18 @@ public static class Scanner
         {
             if (item.Quality is null || !item.OutlineKnown) continue;
 
-            var candidates = Valuation.ByQualityAndSize(pool.ToList(), ToObservation(item));
+            var observation = ToObservation(item);
+            var candidates = Valuation.ByQualityAndSize(pool.ToList(), observation);
+            if (candidates.Count == 0)
+            {
+                // 品质或尺寸判错时严格过滤会得到空池，逐级放宽一次，避免整块识别不出来。
+                candidates = Valuation.FilterCandidates(pool.ToList(), observation);
+                if (candidates.Count > 60) candidates = candidates.Take(60).ToList();
+            }
             if (candidates.Count == 0) continue;
 
             var bbox = item.Bbox;
-            var match = TemplateMatcher.Match(bgr, new Rect(bbox.X, bbox.Y, bbox.W, bbox.H), candidates);
+            var match = MaskedMatcher.Match(bgr, new Rect(bbox.X, bbox.Y, bbox.W, bbox.H), candidates);
             item.ItemScore = match.Score;
             if (match.Item is { } found)
             {
