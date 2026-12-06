@@ -12,6 +12,14 @@ internal static class Program
 {
     private static string _root = "";
 
+    /// <summary>评测产物一律写到 tests\eval\，不要污染 data\（那里放运行时数据）。</summary>
+    private static string EvalPath(string name)
+    {
+        var dir = Path.Combine(_root, "tests", "eval");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir, name);
+    }
+
     private static int Main(string[] args)
     {
         _root = FindRoot();
@@ -35,7 +43,7 @@ internal static class Program
         Console.WriteLine($"pool = {pool.Count} items");
 
         var history = args.Length > 0 ? args[0] : Path.Combine(_root, "data", "history");
-        var csvPath = Path.Combine(_root, "data", "_eval_baseline.csv");
+        var csvPath = EvalPath("baseline.csv");
         var rows = new List<EvalRow>();
         var samples = 0;
 
@@ -179,7 +187,7 @@ internal static class Program
         var pool = Database.LoadItems(Path.Combine(_root, "ZZZGG.accdb"));
         Console.WriteLine($"pool = {pool.Count}");
         var history = Path.Combine(_root, "data", "history");
-        var outCsv = Path.Combine(_root, "data", "_eval_masked.csv");
+        var outCsv = EvalPath("masked.csv");
         var sb = new StringBuilder();
         sb.AppendLine("stem,col,row,span,quality,gt,pool,m1,m1score,m1ccorr,m2,m2score,m3,m3score,hit");
         int total = 0, hit = 0, hintHit = 0, wrongHit = 0, nothingHit = 0;
@@ -284,7 +292,7 @@ internal static class Program
             rows.Add($"{stem},{arch},{board.Items.Count},{empty},{named},{ok},{bad}");
             Console.WriteLine($"{stem} arch={arch,-3} replay={board.Items.Count,-3} empty={empty,-3} named={named,-3} gtOk={ok} gtBad={bad}");
         }
-        File.WriteAllLines(Path.Combine(_root, "data", "_eval_replay.csv"), rows);
+        File.WriteAllLines(EvalPath("replay.csv"), rows);
         Console.WriteLine($"TOTAL arch={archSum} replay={replaySum} empty={emptySum} gtOk={gtOk} gtBad={gtBad}");
         return 0;
     }
@@ -395,7 +403,7 @@ internal static class Program
                 Console.WriteLine($"{stem} {s.Col},{s.Row} {s.SpanCols}x{s.SpanRows} q={s.Quality} old={old} -> {result} {d.Item?.Name ?? d.Hint ?? "-"} ({d.Score:F3}) cand={cands.Count}");
             }
         }
-        File.WriteAllText(Path.Combine(_root, "data", "_eval_questions.csv"), sb.ToString(), new UTF8Encoding(false));
+        File.WriteAllText(EvalPath("questions.csv"), sb.ToString(), new UTF8Encoding(false));
         Console.WriteLine($"\nquestions total={total} named={named} hinted={hinted} none={none} noPool={noPool}");
         return 0;
     }
