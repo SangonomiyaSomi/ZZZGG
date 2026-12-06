@@ -743,3 +743,19 @@ log 残差 ~ N(0, σ²(场次))          →  P10/P90 = P50 × e^(∓1.2816σ)
 4. `dotnet run --project tools\RecogEval -- --blindbox`：打印程序实际读到的参数，确认表没写错。
 
 样本建议：每档满 30 局后再更新一次参数；同一天里连打多局会高估样本独立性。
+
+### 19.6 导出文件里有什么（v1.2.3）
+
+`data\history\settle-*.json` 和 `data\exports\settle-*.json` 都是 `BuildPayload` 序列化的，结构现在分四段：
+
+1. **顶层**：`exportedAt` / `kind` / `mode`（场次，新增，早期文件只能从 `auction.mode` 读）/ `grid` / `items` / `boxValue` / `winnerCost` / `profit`。
+2. **`items`**：每一块的识别结果 + 玩家在**结算界面**的修正（`correctedName` / `correctedQuality`）。
+3. **`auction`**（局内界面最后一次稳定板面）：`capturedAt` / `mode` / `refLow` / `refHigh` / `expected` / `conservative` / `cap` / `perCellAvg` / `userCells` / `minCells` / `maxCells` / `cells` / `table`，v1.2.3 起再加：
+   - `displayExpected` / `displayConservative` / `displayCap`：界面上实际显示的三档数字（含玩家手填后的结果，和 `expected` 那种「纯算法值」可能不同）；
+   - `revealedCells` / `inferredCells` / `totalCells` / `revealRate` / `confidence`（`high`/`mid`/`low`）；
+   - `probabilitySource`：`uniform`（按品质均匀）或 `table_weighted`（用了玩家填的表格约束）；
+   - `enclosedRegions`：被围住的未知块，如 `["C2x3","C1x1"]`。
+4. **`auction.cells`**（逐块）：算法值 `itemId` / `itemName` / `score` / `expected` / `outlineKnown`，v1.2.3 起再加玩家操作痕迹 `userKnown`（勾了「已知」）、`userValue`（手填的期望价）、`outlineOverridden`（手改了轮廓）、`displayValue`（界面上显示的期望价值）。
+5. **`auction.table`**（右侧统计表）：`key` / `items` / `value` / `cells` / `avg`，以及 `itemsManual` / `valueManual` / `cellsManual` / `avgManual` + `avgManualValue` —— 标出哪些数字是玩家双击改过的。
+
+注意：快照只在识别结果变化时生成，玩家之后的手填/勾选不会重算它。所以导出前会调用 `RefreshCapture`，把「现在」的玩家输入与界面显示值刷进同一份快照，保证 JSON 记录的是**玩家实际看到的那一屏**。
