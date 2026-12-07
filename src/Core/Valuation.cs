@@ -100,11 +100,13 @@ public static class Valuation
     public static Estimate EstimateFor(
         List<Item> pool,
         Observation obs,
-        IReadOnlyDictionary<string, double>? valueScale = null)
+        IReadOnlyDictionary<string, double>? valueScale = null,
+        string? mode = null)
     {
         var candidates = FilterCandidates(pool, obs);
         var uniform = !candidates.Any(c => c.DropRate > 0);
         double[] probs;
+        var tableApplied = false;
         if (candidates.Count == 0)
         {
             probs = Array.Empty<double>();
@@ -114,6 +116,26 @@ public static class Valuation
             // 价值与出现概率负相关：便宜的多、贵的少。
             // 等概率均分会让贵件拿到不该有的权重，实测把单格期望抬到真实价的 2.2 倍。
             probs = ValueWeights(candidates);
+            // Probability1/2/3 学出来的条件概率只用来修正权重：表在均分状态时
+            // 比例全为 1，结果与原逻辑一致；表被实战修正后才真正改变分布。
+            var ratios = ConditionTable.Ratios(
+                candidates, mode ?? ConditionTable.Mode, ConditionTable.IndexFor(obs));
+            if (ratios is not null)
+            {
+                var blended = new double[probs.Length];
+                var sum = 0.0;
+                for (var i = 0; i < probs.Length; i++)
+                {
+                    blended[i] = probs[i] * ratios[i];
+                    sum += blended[i];
+                }
+                if (sum > 0)
+                {
+                    for (var i = 0; i < blended.Length; i++) blended[i] /= sum;
+                    probs = blended;
+                    tableApplied = true;
+                }
+            }
         }
         else
         {
@@ -125,7 +147,7 @@ public static class Valuation
             Observation = obs,
             Candidates = candidates,
             Probabilities = probs,
-            Uniform = uniform,
+            Uniform = uniform && !tableApplied,
         };
 
         if (valueScale is not null && obs.Quality is not null

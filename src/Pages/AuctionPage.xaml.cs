@@ -582,12 +582,60 @@ public sealed partial class AuctionPage : Page
         }, token);
     }
 
+    /// <summary>
+    /// 把这局「认出来 / 被手动修正过」的藏品写回 Probability1/2/3 的条件概率表。
+    /// 只信两种来源：玩家手动修正的名字，或图案匹配得分够高的结果；其余不动表。
+    /// 写库放后台线程，失败不影响结算流程。
+    /// </summary>
+    private void LearnConditionTable(ScanResult scan)
+    {
+        var dbPath = Database.Find();
+        if (dbPath is null || _pool.Count == 0) return;
+
+        var mode = StatsData.Current.Mode;
+        var hits = new List<ConditionTable.Hit>();
+        foreach (var item in scan.Board.Items)
+        {
+            var key = $"c{item.Col}r{item.Row}";
+            var id = 0;
+            if (_settleCorrections.TryGetValue(key, out var fixedName))
+            {
+                id = _pool.FirstOrDefault(p => p.DisplayName == fixedName || p.Name == fixedName)
+                    ?.AuctionId ?? 0;
+            }
+            else if (item.ItemId is { } matched && item.ItemScore >= 0.50)
+            {
+                id = matched;
+            }
+            if (id <= 0) continue;
+
+            var condition = ConditionTable.IndexFor(Scanner.ToObservation(item));
+            if (condition < 0) continue;
+            hits.Add(new ConditionTable.Hit(mode, id, condition));
+        }
+        if (hits.Count == 0) return;
+
+        var pool = _pool.ToList();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                ConditionTable.Apply(dbPath, pool, hits);
+            }
+            catch
+            {
+                // 数据库被占用 / 只读时跳过，下次导入历史时还会再学
+            }
+        });
+    }
+
     /// <summary>结算界面：统计本局各品质件数与总占格，修正概率，然后回主界面。</summary>
     private void LearnFromSettlement(ScanResult scan, long? boxValue, long? winnerCost, Mat? frame)
     {
         var (counts, cells, items) = Scanner.Summarize(scan.Board);
         var stats = StatsData.Current;
         ProbabilityStore.Learn(stats.Mode, counts, cells);
+        LearnConditionTable(scan);
 
         // 这一局的账：赚/亏 = 盲盒价值 − 获拍者花费
         long? profit = boxValue is { } bv && winnerCost is { } wc ? bv - wc : null;
@@ -1400,7 +1448,8 @@ public sealed partial class AuctionPage : Page
         ScanResult scan, double fallback, double tableValue, double conservative, double cap)
     {
         var mode = StatsData.Current.Mode;
-        // 上下限不再拍 0.75/1.25，而是该场次历史上真实箱值的 P10/P90（对数正态）
+        // 估值读哪张概率表由当前场次决定（Core 层不能反向依赖 StatsData）
+        ConditionTable.Mode = mode;
         var upperFactor = BlindBoxModels.UpperFactor(mode);
         var lowerFactor = BlindBoxModels.LowerFactor(mode);
 

@@ -11,8 +11,6 @@ namespace DukeApp.Core;
 /// <summary>把导出的 settle-*.json 批量吃回来：重算场次系数、更新概率表。</summary>
 public static class ImportPipeline
 {
-    private const double PriorWeight = 20.0;
-
     public sealed class Report
     {
         public int Files { get; set; }
@@ -31,26 +29,7 @@ public static class ImportPipeline
         public long Value;
         public double Expected;
         public List<(int Col, int Row, string? Quality, string? Type, bool Outline)> Cells = new();
-        public List<(int Col, int Row, int ItemId, string? Name)> Items = new();
-    }
-
-    private static readonly string[] ConditionColumns =
-    {
-        "KnownOutline", "KnownQuality", "KnownType",
-        "KnownOutlineQuality", "KnownOutlineType", "KnownQualityType", "KnownAll",
-    };
-
-    /// <summary>条件 → 列下标（0~6）；没有任何已知信息返回 -1。</summary>
-    private static int ConditionIndex(bool outline, bool quality, bool type)
-    {
-        if (outline && quality && type) return 6;
-        if (outline && quality) return 3;
-        if (outline && type) return 4;
-        if (quality && type) return 5;
-        if (outline) return 0;
-        if (quality) return 1;
-        if (type) return 2;
-        return -1;
+        public List<(int Col, int Row, int ItemId, string? Name, string? Corrected)> Items = new();
     }
 
     /// <summary>读属性：先按 camelCase，失败再按 PascalCase（兼容 1.1.0 导出的旧文件）。</summary>
@@ -127,23 +106,32 @@ public static class ImportPipeline
             foreach (var cell in round.Cells)
             {
                 var item = round.Items.FirstOrDefault(i => i.Col == cell.Col && i.Row == cell.Row);
-                if (item.ItemId <= 0) continue;
-                var index = ConditionIndex(cell.Outline, cell.Quality is not null, cell.Type is not null);
+                // 玩家手动修正过的名字优先于图案匹配结果：修正名是唯一可信的观测
+                var id = item.ItemId;
+                if (!string.IsNullOrWhiteSpace(item.Corrected))
+                {
+                    var match = pool.FirstOrDefault(p =>
+                        p.DisplayName == item.Corrected || p.Name == item.Corrected);
+                    id = match?.AuctionId ?? 0;
+                }
+                if (id <= 0) continue;
+                var index = ConditionTable.Index(cell.Outline, cell.Quality is not null, cell.Type is not null);
                 if (index < 0) continue;
                 var key = (round.Mode, index);
                 if (!hits.TryGetValue(key, out var map)) hits[key] = map = new Dictionary<int, int>();
-                map[item.ItemId] = map.GetValueOrDefault(item.ItemId) + 1;
+                map[id] = map.GetValueOrDefault(id) + 1;
                 report.Observations++;
             }
         }
 
         // ---------- 3. 写回 Probability1/2/3 ----------
-        foreach (var mode in new[] { "common", "newrich", "rich" })
-        {
-            var table = mode switch { "common" => "Probability1", "newrich" => "Probability2", _ => "Probability3" };
-            var modeHits = hits.Where(h => h.Key.Mode == mode).ToDictionary(h => h.Key.Condition, h => h.Value);
-            report.ProbabilityRows += UpdateProbabilityTable(dbPath, table, modeHits);
-        }
+        var observations = new List<ConditionTable.Hit>();
+        foreach (var kv in hits)
+            foreach (var counts in kv.Value)
+                for (var n = 0; n < counts.Value; n++)
+                    observations.Add(new ConditionTable.Hit(kv.Key.Mode, counts.Key, kv.Key.Condition));
+        if (observations.Count > 0)
+            report.ProbabilityRows += ConditionTable.Apply(dbPath, pool, observations);
 
         // ---------- 4. 各品质件数先验 ----------
         foreach (var round in rounds)
@@ -193,83 +181,20 @@ public static class ImportPipeline
             foreach (var item in items.EnumerateArray())
             {
                 var id = item.TryGetProperty("itemId", out var i) && i.ValueKind == JsonValueKind.Number ? i.GetInt32() : 0;
-                if (id <= 0) continue;
+                var corrected = item.TryGetProperty("correctedName", out var cn) && cn.ValueKind == JsonValueKind.String
+                    ? cn.GetString()
+                    : null;
+                if (id <= 0 && string.IsNullOrWhiteSpace(corrected)) continue;
                 round.Items.Add((
                     item.TryGetProperty("col", out var c) ? c.GetInt32() : 0,
                     item.TryGetProperty("row", out var r) ? r.GetInt32() : 0,
                     id,
-                    item.TryGetProperty("itemName", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null));
+                    item.TryGetProperty("itemName", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null,
+                    corrected));
             }
         }
 
         return round;
     }
 
-    /// <summary>用 Dirichlet 后验把观测混进旧概率：p = (p0*W + hit) / (W + total)。</summary>
-    private static int UpdateProbabilityTable(
-        string dbPath,
-        string table,
-        Dictionary<int, Dictionary<int, int>> hits)
-    {
-        if (hits.Count == 0) return 0;
-
-        var conn = $"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={dbPath};";
-        using var connection = new OleDbConnection(conn);
-        connection.Open();
-
-        var rows = new Dictionary<int, double[]>();
-        var command = connection.CreateCommand();
-        command.CommandText = $"SELECT AuctionId, {string.Join(", ", ConditionColumns)} FROM {table}";
-        using (var reader = command.ExecuteReader())
-        {
-            while (reader.Read())
-            {
-                if (reader.IsDBNull(0)) continue;
-                var id = Convert.ToInt32(reader.GetValue(0));
-                var values = new double[ConditionColumns.Length];
-                for (var i = 0; i < values.Length; i++)
-                    values[i] = reader.IsDBNull(i + 1) ? 0 : Convert.ToDouble(reader.GetValue(i + 1));
-                rows[id] = values;
-            }
-        }
-
-        foreach (var kv in hits)
-        {
-            var index = kv.Key;
-            var total = kv.Value.Values.Sum();
-            if (total <= 0) continue;
-
-            foreach (var row in rows)
-            {
-                var hit = kv.Value.GetValueOrDefault(row.Key);
-                var old = row.Value[index];
-                row.Value[index] = (old * PriorWeight + hit) / (PriorWeight + total);
-            }
-        }
-
-        // 每一列归一化（去掉浮点漂移）
-        for (var i = 0; i < ConditionColumns.Length; i++)
-        {
-            var columnSum = rows.Values.Sum(v => v[i]);
-            if (columnSum <= 0) continue;
-            foreach (var row in rows.Values) row[i] /= columnSum;
-        }
-
-        using var transaction = connection.BeginTransaction();
-        var updated = 0;
-        foreach (var row in rows)
-        {
-            using var update = connection.CreateCommand();
-            update.Transaction = transaction;
-            update.CommandText =
-                $"UPDATE {table} SET " +
-                string.Join(", ", ConditionColumns.Select((c, i) => $"{c} = ?")) +
-                " WHERE AuctionId = ?";
-            for (var i = 0; i < ConditionColumns.Length; i++) update.Parameters.AddWithValue("?", row.Value[i]);
-            update.Parameters.AddWithValue("?", row.Key);
-            updated += update.ExecuteNonQuery();
-        }
-        transaction.Commit();
-        return updated;
-    }
 }

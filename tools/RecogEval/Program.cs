@@ -30,6 +30,7 @@ internal static class Program
         if (args.Contains("--trace")) return TraceMain(args);
         Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
         if (args.Contains("--blindbox")) return BlindBoxMain();
+        if (args.Contains("--learn-test")) return LearnTest();
 
         var dbPath = Path.Combine(_root, "ZZZGG.accdb");
         if (!File.Exists(dbPath))
@@ -329,9 +330,81 @@ internal static class Program
     }
 
     /// <summary>只看历史归档里「打问号 / 空名」的块，统计新算法能否给出名字。</summary>
-    /// <summary>打印 tbBlindBox 的场次模型并做一次「基准价 → 分位」自检。</summary>
-    private static int BlindBoxMain()
+    /// <summary>在数据库副本上验证「结算学习 → 条件概率表」的写回：类内归一、Dirichlet 更新。</summary>
+    private static int LearnTest()
     {
+        var db = Path.Combine(_root, "ZZZGG.accdb");
+        if (!File.Exists(db))
+        {
+            Console.Error.WriteLine("找不到数据库: " + db);
+            return 2;
+        }
+
+        var copy = Path.Combine(Path.GetTempPath(), "zzzgg-learn-test.accdb");
+        File.Copy(db, copy, true);
+        var pool = Database.LoadItems(copy);
+
+        var cls = pool.Where(i => i.Quality == "S" && i.Width == 2 && i.Height == 2).ToList();
+        if (cls.Count < 2)
+        {
+            Console.WriteLine("找不到用于测试的类");
+            return 1;
+        }
+
+        string Rates(IEnumerable<Item> items) =>
+            string.Join("  ", items.Select(i =>
+                $"{i.DisplayName}={(i.ConditionProbabilities?["rich"]?[ConditionTable.OutlineQuality] ?? 0):F4}"));
+
+        Console.WriteLine("类 = S 2x2，列 KnownOutlineQuality");
+        Console.WriteLine("前: " + Rates(cls));
+
+        var hits = new List<ConditionTable.Hit>();
+        for (var n = 0; n < 3; n++)
+            hits.Add(new ConditionTable.Hit("rich", cls[0].AuctionId, ConditionTable.OutlineQuality));
+        Console.WriteLine($"写回行数 = {ConditionTable.Apply(copy, pool, hits)}");
+
+        var after = Database.LoadItems(copy);
+        var cls2 = after.Where(i => i.Quality == "S" && i.Width == 2 && i.Height == 2).ToList();
+        Console.WriteLine("后: " + Rates(cls2));
+        Console.WriteLine($"类内和 = {cls2.Sum(i => i.ConditionProbabilities?["rich"]?[ConditionTable.OutlineQuality] ?? 0):F6}");
+
+        var obs = new Observation { Quality = "S", Width = 2, Height = 2 };
+        var beforeEst = Valuation.EstimateFor(cls, obs, null, "rich");
+        var afterEst = Valuation.EstimateFor(cls2, obs, null, "rich");
+        Console.WriteLine($"估值: 学习前 Uniform={beforeEst.Uniform} 期望={beforeEst.Expected:N0} / " +
+                          $"学习后 Uniform={afterEst.Uniform} 期望={afterEst.Expected:N0}");
+
+        var bad = 0;
+        for (var cond = 0; cond < ConditionTable.Columns.Length; cond++)
+        {
+            foreach (var g in after.GroupBy(i => ClassKey(i, cond)))
+            {
+                var sum = g.Sum(i => i.ConditionProbabilities?["rich"]?[cond] ?? 0);
+                if (Math.Abs(sum - 1) > 1e-4)
+                {
+                    bad++;
+                    if (bad <= 5)
+                        Console.WriteLine($"  偏差: cond={cond} 类大小={g.Count()} sum={sum:F6}");
+                }
+            }
+        }
+        Console.WriteLine(bad == 0 ? "所有类 7 列归一 OK" : $"有 {bad} 个类归一异常");
+        return bad == 0 ? 0 : 1;
+    }
+
+    private static string ClassKey(Item item, int cond) => cond switch
+    {
+        ConditionTable.Outline => $"{item.Width}x{item.Height}",
+        ConditionTable.Quality => item.Quality,
+        ConditionTable.Type => item.Category,
+        ConditionTable.OutlineQuality => $"{item.Width}x{item.Height}|{item.Quality}",
+        ConditionTable.OutlineType => $"{item.Width}x{item.Height}|{item.Category}",
+        ConditionTable.QualityType => $"{item.Quality}|{item.Category}",
+        _ => $"{item.Width}x{item.Height}|{item.Quality}|{item.Category}",
+    };
+
+    /// <summary>打印 tbBlindBox 的场次模型并做一次「基准价 → 分位」自检。</summary>
+    private static int BlindBoxMain()    {
         Console.WriteLine("root = " + _root);
         Console.WriteLine("db   = " + (Database.Find() ?? "(未找到)"));
 
