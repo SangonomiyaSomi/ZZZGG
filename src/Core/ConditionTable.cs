@@ -184,15 +184,27 @@ public static class ConditionTable
         return values;
     }
 
+    /// <summary>跨场次迁移强度：目标场次的先验里，其他场次占的比例。</summary>
+    public const double MigrationWeight = 0.7;
+
     /// <summary>
-    /// 把一批观测混进概率表：类内 Dirichlet 后验 p = (p0·W + hit) / (W + total)，
-    /// 然后按类归一。返回写入的行数。
+    /// 学习强度（Dirichlet 先验等价观测数）。按类池大小自适应：
+    /// 池子大 → 先验更稳；池子小 → 少量样本就能改写。
+    /// </summary>
+    public static double PriorWeightFor(int poolSize) =>
+        Math.Clamp(poolSize * 0.5, 6.0, 24.0);
+
+    /// <summary>
+    /// 把一批观测混进概率表。
+    /// - 先验 p0 先和「其他场次同类件的分布」按 0.3/0.7 混合（跨场次迁移），
+    /// - 再做类内 Dirichlet 后验 p = (p0·W + hit) / (W + total)，W 按池大小自适应，
+    /// - 最后按类归一。返回写入的行数。
     /// </summary>
     public static int Apply(
         string dbPath,
         IReadOnlyList<Item> pool,
         IReadOnlyList<Hit> hits,
-        double priorWeight = 20.0)
+        double priorWeight = 0)
     {
         if (hits.Count == 0 || pool.Count == 0) return 0;
 
@@ -207,11 +219,24 @@ public static class ConditionTable
         using var conn = new OleDbConnection(WriteConnection(dbPath));
         conn.Open();
 
-        var total = 0;
+        // 先把三张表都读进来并压回「类内和为 1」：迁移要用到其他场次的分布，
+        // 也避免旧版整列归一化留下的脏值把 Dirichlet 结果带偏。
+        var rowsByMode = new Dictionary<string, Dictionary<int, double[]>>();
         foreach (var mode in Modes)
         {
             var table = TableFor(mode);
             if (table.Length == 0) continue;
+            var rows = ReadRows(conn, table);
+            if (rows.Count == 0) continue;
+            NormalizePerClass(rows, byId);
+            rowsByMode[mode] = rows;
+        }
+
+        var total = 0;
+        foreach (var mode in Modes)
+        {
+            var table = TableFor(mode);
+            if (table.Length == 0 || !rowsByMode.TryGetValue(mode, out var rows)) continue;
 
             // 每个条件列：类键 → (auctionId → 观测次数)
             var byCond = valid.Where(h => h.Mode == mode)
@@ -220,12 +245,6 @@ public static class ConditionTable
                     g => g.Key,
                     g => g.GroupBy(h => h.AuctionId).ToDictionary(x => x.Key, x => x.Count()));
             if (byCond.Count == 0) continue;
-
-            var rows = ReadRows(conn, table);
-            if (rows.Count == 0) continue;
-            // 先把表压回「类内和为 1」再更新：旧版整列归一化留下的脏值
-            // 会以极小/极大的初始权重把 Dirichlet 结果带偏。
-            NormalizePerClass(rows, byId);
 
             var touched = new HashSet<int>();
             foreach (var kv in byCond)
@@ -243,11 +262,18 @@ public static class ConditionTable
                     var observed = cls.Value.Values.Sum();
                     if (observed <= 0) continue;
 
+                    var weight = priorWeight > 0 ? priorWeight : PriorWeightFor(members.Count);
+                    // 其他场次同类件的平均分布（类内已归一，这里再归一次防缺行）
+                    var other = OtherModeDistribution(rowsByMode, mode, cond, cls.Key, byId, members);
+
                     foreach (var member in members)
                     {
                         var old = member.Value[cond];
+                        var migrated = other.TryGetValue(member.Key, out var op)
+                            ? old * (1 - MigrationWeight) + op * MigrationWeight
+                            : old;
                         var hit = cls.Value.GetValueOrDefault(member.Key);
-                        member.Value[cond] = (old * priorWeight + hit) / (priorWeight + observed);
+                        member.Value[cond] = (migrated * weight + hit) / (weight + observed);
                         touched.Add(member.Key);
                     }
 
@@ -259,6 +285,78 @@ public static class ConditionTable
 
             if (touched.Count == 0) continue;
             total += WriteRows(conn, table, rows.Where(r => touched.Contains(r.Key)).ToList());
+        }
+        return total;
+    }
+
+    /// <summary>其他场次在同一个类里的平均概率分布（类内归一）。</summary>
+    private static Dictionary<int, double> OtherModeDistribution(
+        IReadOnlyDictionary<string, Dictionary<int, double[]>> rowsByMode,
+        string mode, int cond, string cls,
+        IReadOnlyDictionary<int, Item> byId,
+        List<KeyValuePair<int, double[]>> members)
+    {
+        var result = new Dictionary<int, double>();
+        var others = rowsByMode.Where(kv => kv.Key != mode).Select(kv => kv.Value).ToList();
+        if (others.Count == 0) return result;
+
+        var sum = 0.0;
+        foreach (var member in members)
+        {
+            var v = 0.0;
+            var cnt = 0;
+            foreach (var other in others)
+            {
+                if (other.TryGetValue(member.Key, out var row))
+                {
+                    v += row[cond];
+                    cnt++;
+                }
+            }
+            if (cnt == 0) continue;
+            v /= cnt;
+            result[member.Key] = v;
+            sum += v;
+        }
+        if (sum <= 0) return result;
+        foreach (var key in result.Keys.ToList()) result[key] /= sum;
+        return result;
+    }
+
+    /// <summary>
+    /// 把三张概率表还原成初始值（ProbabilityInitial1/2/3），同时刷新挂到藏品上的概率。
+    /// 返回写入的行数；老库没有初始表时返回 0。
+    /// </summary>
+    public static int ResetToInitial(string dbPath, IReadOnlyList<Item> pool)
+    {
+        if (pool.Count == 0) return 0;
+        var byId = new Dictionary<int, Item>();
+        foreach (var item in pool) byId[item.AuctionId] = item;
+
+        using var conn = new OleDbConnection(WriteConnection(dbPath));
+        conn.Open();
+
+        var total = 0;
+        foreach (var mode in Modes)
+        {
+            var table = TableFor(mode);
+            if (table.Length == 0) continue;
+            var init = "ProbabilityInitial" + table[^1];
+
+            Dictionary<int, double[]> rows;
+            try { rows = ReadRows(conn, init); }
+            catch { continue; }
+            if (rows.Count == 0) continue;
+            NormalizePerClass(rows, byId);
+
+            total += WriteRows(conn, table, rows.ToList());
+
+            foreach (var kv in rows)
+            {
+                if (!byId.TryGetValue(kv.Key, out var item)) continue;
+                item.ConditionProbabilities ??= new Dictionary<string, double[]>();
+                item.ConditionProbabilities[mode] = kv.Value;
+            }
         }
         return total;
     }
