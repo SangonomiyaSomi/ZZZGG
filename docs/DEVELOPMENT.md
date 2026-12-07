@@ -868,7 +868,7 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 
 1. **结算后自动学习**：`AuctionPage.LearnConditionTable` 收集本局可信身份——玩家手动修正的名字（`_settleCorrections`）优先，其次是图案匹配得分 ≥ 0.50 的 `ItemId` —— 在后台线程调 `ConditionTable.Apply(dbPath, pool, hits)`，失败（库被占用/只读）静默跳过。
 2. **导入历史学习**：`ImportPipeline.Run` 同样构造 `ConditionTable.Hit`，改为复用 `ConditionTable.Apply`；`correctedName` 优先于 `itemId`，修正名对不上库就跳过，避免污染。
-3. `Apply` 的更新公式：类内 Dirichlet 后验 `p = (p0·W + hit) / (W + observed)`，`W = 20`；更新后**按类归一**（旧实现是整列归一，粒度错误，已删）。读取时还会先把该表按类归一，避免脏初始值放大。
+3. `Apply` 的更新公式：类内 Dirichlet 后验 `p = (p0·W + hit) / (W + observed)`，`W` 按类池大小自适应（`clamp(0.5×池, 6, 24)`），见 §20.6；更新后**按类归一**（旧实现是整列归一，粒度错误，已删）。读取时还会先把该表按类归一，避免脏初始值放大。
 
 当前数据库状态：三张表都已按「场次品质先验」灌好（见 §20.6），读取即生效。若要改用 α=0.25 反价值先验或其它先验，用 `tools/` 脚本生成后写回表即可，程序不用改。
 
@@ -882,6 +882,37 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 - `tools/validate_pool.py`：复刻 `Valuation.FilterCandidates` 的候选池层面比较。
 - `tools/fit_prior_alpha.py`：拟合收缩系数 α。
 - `tools\RecogEval --learn-test`：在数据库副本上验证「学习 → 写回 → 再估值」闭环。
+- `tools\RecogEval --reset-test`：把三张概率表人为打脏（×0.9），调 `ConditionTable.ResetToInitial`，再逐行逐列和 `ProbabilityInitial1/2/3` 比对。
+
+### 20.6 学习参数升级与「重置为初始值」（v1.2.9）
+
+拟合结论（`tools/tune_learning.py`、`tools/tune_quality.py`，留出集平均 -log p）：
+
+| 方案 | 留出集 log-loss |
+|---|---:|
+| 固定 W=20 | 1.3947 |
+| W 自适应 `clamp(0.5×池, 6, 24)` | 1.3353 |
+| + 跨场次迁移 γ=0.7 | **1.2489** |
+| γ=0.8 / γ=1.0 | 1.2501 / 1.7170（过强，崩溃） |
+
+缺品质场景（模拟品质没认出来）：全局品质先验 2.7743，类内品质先验（α=10）2.7612，再叠加学习 2.3190。所以先验优先按「同尺寸/类型的类内品质构成」灌，全局 `P(品质|场次)` 只作平滑回退。
+
+落地的三件事：
+
+1. **初始快照**：`tools/seed_quality_prior.py` 建 `ProbabilityInitial1/2/3`，内容与 seed 后的三张主表一致（六表各 355 行）。
+2. **学习**：`ConditionTable.Apply` 先读三张表、按类归一；对每个目标类把先验和「其他场次同类件的平均分布」按 `0.3/0.7` 混合（`MigrationWeight = 0.7`），再做自适应 W 的 Dirichlet 更新，最后类内归一。
+3. **重置**：设置页「将概率重置为初始值」现在除了 `ProbabilityStore.Reset()`（旧 JSON 先验），还会调 `ConditionTable.ResetToInitial(dbPath, pool)`，把 `ProbabilityInitial1/2/3` 原样写回 `Probability1/2/3`，并刷新内存里 `Item.ConditionProbabilities`。
+
+验证：`--reset-test` 输出 `dirty vs initial maxdiff=0.05` → `after reset vs initial maxdiff≈2e-16 / rowwise-diff=0` → `RESET OK`。若没有 `ProbabilityInitial*` 表（老库），重置会跳过数据库部分、只重置 JSON，不会报错。
+
+「重置盈亏比例计数」只调 `StatsData.ResetRates()`：改内存里的 `ExpectedTotal/ConservativeTotal/CapTotal` 及其 wins 计数后写 `data\stats.json`，**不打开数据库、不碰 `Probability1/2/3`**（代码在 `src\Services\StatsData.cs:106`），因此不会影响概率表。
+
+### 20.7 工具补充
+
+- `tools/prob_analysis.py`：按场次时间 75/25 切分，输出校准（Spearman/KL）、留出集 log-loss、学习曲线、偏差最大的类。
+- `tools/prob_plots.py`：画品质分布、校准散点、log-loss 对比、偏差 top 类。
+- `tools/plot_blindbox.py`：整箱价值分布（对数正态模型 vs 实测直方图）。
+- `tools/tune_learning.py` / `tools/tune_quality.py`：学习权重、迁移强度与品质先验的网格对比。
 
 ## 21. 场次品质先验（`tools/seed_quality_prior.py`）
 
@@ -897,9 +928,11 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 
 | 场次 | C | B | A | S | Z | 件数 |
 |---|---:|---:|---:|---:|---:|---:|
-| 大众场 common | 51.2% | 35.8% | 11.1% | 1.2% | 0.6% | 162 |
-| 新贵场 newrich | 23.7% | 27.3% | 30.6% | 17.6% | 0.9% | 586 |
-| 富豪场 rich | 15.5% | 16.1% | 37.2% | 27.0% | 4.2% | 645 |
+| 大众场 common | 53.2% | 32.6% | 13.0% | 1.1% | 0.2% | 562 |
+| 新贵场 newrich | 25.2% | 28.1% | 31.0% | 14.8% | 0.8% | 829 |
+| 富豪场 rich | 18.4% | 15.6% | 38.7% | 23.6% | 3.7% | 1215 |
+
+（84 局、2606 件、`correctedQuality` 优先的统计口径；全库 355 件的品质构成是 C 9.0%、B 15.2%、A 28.5%、S 34.1%、Z 13.2%——不乘场次直接用会严重失真。）
 
 与实测的手感一致：大众场 C 过半、Z 几乎不出现；富豪场 A/S 合计 63%、Z 接近 4%。
 
@@ -915,7 +948,7 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 
 ### 21.4 与后续学习的关系
 
-品质先验只是**初始值**。每次结算后 `ConditionTable.Apply` 做的是以当前表为均值的 Dirichlet 更新（`W = 20` 等效先验样本数），观测会逐渐把某件物品的概率拉向真实频率；先验只决定「起步方向」，不会永久压住数据。
+品质先验只是**初始值**。每次结算后 `ConditionTable.Apply` 做的是以当前表为均值的 Dirichlet 更新（`W` 按池大小自适应，`clamp(0.5×池, 6, 24)`），观测会逐渐把某件物品的概率拉向真实频率；先验只决定「起步方向」，不会永久压住数据。先验本身优先用「类内品质构成」（见 §20.6），全局 `P(品质|场次)` 只作平滑回退。
 
 ### 21.5 备份
 

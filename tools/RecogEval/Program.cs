@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Data.OleDb;
 using System.Text;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -31,6 +32,7 @@ internal static class Program
         Environment.SetEnvironmentVariable("DUKE_ROOT", _root);
         if (args.Contains("--blindbox")) return BlindBoxMain();
         if (args.Contains("--learn-test")) return LearnTest();
+        if (args.Contains("--reset-test")) return ResetTest();
 
         var dbPath = Path.Combine(_root, "ZZZGG.accdb");
         if (!File.Exists(dbPath))
@@ -661,5 +663,96 @@ internal static class Program
         public string Top3 = "";
         public double Top3Score;
         public string Verdict = "";
+    }
+
+    /// <summary>
+    /// 验证「将概率重置为初始值」：先把三张概率表人为打脏（×0.9），
+    /// 调 ConditionTable.ResetToInitial，再和 ProbabilityInitial1/2/3 逐行逐列比对。
+    /// </summary>
+    private static int ResetTest()
+    {
+        var dbPath = Path.Combine(_root, "ZZZGG.accdb");
+        if (!File.Exists(dbPath))
+        {
+            Console.Error.WriteLine("找不到数据库: " + dbPath);
+            return 2;
+        }
+
+        var pool = Database.LoadItems(dbPath);
+        Console.WriteLine($"pool = {pool.Count}");
+        if (pool.Count == 0) return 2;
+
+        var tables = new[] { "Probability1", "Probability2", "Probability3" };
+        var initials = new[] { "ProbabilityInitial1", "ProbabilityInitial2", "ProbabilityInitial3" };
+        var sets = string.Join(", ", ConditionTable.Columns.Select(c => $"{c}={c}*0.9"));
+        var connStr = $@"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={dbPath};Mode=ReadWrite;";
+
+        using (var conn = new OleDbConnection(connStr))
+        {
+            conn.Open();
+            foreach (var table in tables)
+            {
+                using var cmd = new OleDbCommand($"UPDATE {table} SET {sets}", conn);
+                Console.WriteLine($"dirty {table}: {cmd.ExecuteNonQuery()} rows");
+            }
+        }
+
+        var (maxBefore, rowsBefore) = CompareTables(connStr, tables, initials);
+        Console.WriteLine($"dirty vs initial      : maxdiff={maxBefore:F6}  rowwise-diff={rowsBefore}");
+
+        var restored = ConditionTable.ResetToInitial(dbPath, pool);
+        Console.WriteLine($"ResetToInitial        : {restored} rows written");
+
+        var (maxAfter, rowsAfter) = CompareTables(connStr, tables, initials);
+        Console.WriteLine($"after reset vs initial: maxdiff={maxAfter:E3}  rowwise-diff={rowsAfter}");
+
+        var ok = maxAfter < 1e-9 && rowsAfter == 0 && maxBefore > 1e-3;
+        Console.WriteLine(ok ? "RESET OK" : "RESET FAILED");
+        return ok ? 0 : 1;
+    }
+
+    private static (double Max, int Rows) CompareTables(string connStr, string[] tables, string[] initials)
+    {
+        var max = 0.0;
+        var rows = 0;
+        using var conn = new OleDbConnection(connStr);
+        conn.Open();
+        for (var i = 0; i < tables.Length; i++)
+        {
+            var main = ReadAllRows(conn, tables[i]);
+            var init = ReadAllRows(conn, initials[i]);
+            if (main.Count != init.Count) rows += Math.Abs(main.Count - init.Count);
+            foreach (var kv in init)
+            {
+                if (!main.TryGetValue(kv.Key, out var m))
+                {
+                    rows++;
+                    continue;
+                }
+                for (var c = 0; c < ConditionTable.Columns.Length; c++)
+                    max = Math.Max(max, Math.Abs(m[c] - kv.Value[c]));
+            }
+        }
+        return (max, rows);
+    }
+
+    private static Dictionary<int, double[]> ReadAllRows(OleDbConnection conn, string table)
+    {
+        var cols = ConditionTable.Columns;
+        var sql = $"SELECT AuctionId,{string.Join(",", cols)} FROM {table}";
+        var map = new Dictionary<int, double[]>();
+        using var cmd = new OleDbCommand(sql, conn);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var id = Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture);
+            var arr = new double[cols.Length];
+            for (var c = 0; c < cols.Length; c++)
+                arr[c] = reader.IsDBNull(c + 1)
+                    ? 0
+                    : Convert.ToDouble(reader.GetValue(c + 1), CultureInfo.InvariantCulture);
+            map[id] = arr;
+        }
+        return map;
     }
 }

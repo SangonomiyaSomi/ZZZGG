@@ -244,7 +244,24 @@ public sealed partial class SettingsPage : Page
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         ProbabilityStore.Reset();
-        StatusInfo(I18n.T("settings.reset_done"));
+        // 除了旧的 JSON 先验，还要把数据库里三张条件概率表还原成初始值。
+        var restored = 0;
+        try
+        {
+            var dbPath = Database.Find();
+            if (dbPath is not null)
+            {
+                var pool = Database.LoadItems(dbPath);
+                restored = ConditionTable.ResetToInitial(dbPath, pool);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"重置概率表失败: {ex.Message}");
+        }
+        StatusInfo(restored > 0
+            ? $"{I18n.T("settings.reset_done")}\n（概率表 {restored} 行已还原，重新进入场次生效）"
+            : I18n.T("settings.reset_done"));
     }
 
     private async void OnResetRateClick(object sender, RoutedEventArgs e)
