@@ -73,6 +73,9 @@ public static class Database
                 ImageFile = reader.IsDBNull(8) ? "" : reader.GetString(8).Trim(),
             });
         }
+
+        // 条件概率表（Probability1/2/3）挂在每件藏品上；老库没有表就跳过
+        ConditionTable.Attach(path, items);
         return items;
     }
 

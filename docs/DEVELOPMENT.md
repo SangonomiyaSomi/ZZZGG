@@ -853,11 +853,24 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 
 结论：类内「价值越低越常见」几乎不存在（类内弹性 b ≈ -0.06，逐类中位 +0.08），纯反价值反而更差；保留方向、收缩到 α≈0.25 才有微弱正收益。跨品质/跨类型层面的「便宜的多」现象已由品质、类型、尺寸这些条件维度吸收。
 
-### 20.4 已知问题
+### 20.4 程序读取与写回（v1.2.8）
 
-1. **Probability1/2/3 目前没有被读取**：`Database.LoadItems` 里 `DropRate = 0`，`Valuation.EstimateFor` 于是永远走 `ValueWeights`（1/(v+1)^0.75），概率表的修正不影响估值。要让表生效，需要在 `Database` 里按条件列加载并替换 `ValueWeights`。
-2. **`ImportPipeline.UpdateProbabilityTable` 的归一化粒度错了**：它对整列求和再除（`columnSum = rows.Values.Sum(v => v[i])`），会把「每类和为 1」压成「整列和为 1」。`Probability3` 已被这样破坏过（列和变成 1）。正确做法是按类归一（同一 `KEYFN` 分组内求和）。
-3. `ImportPipeline` 只从结算 json 的 `items[].itemId` 取身份，识别错的件会污染观测；回灌前应先剔除 `itemId` 与 `correctedName` 不一致的条目。
+阅读链路：
+
+1. `Database.LoadItems` 末尾调 `ConditionTable.Attach(path, items)`：读 `Probability1/2/3`，**先按类归一化**（旧版整列归一化留下的脏值会被这一步自愈），再挂到 `Item.ConditionProbabilities`（场次 → 7 列）。
+2. `Valuation.EstimateFor` 在「候选没有爆率」的分支里，用 `ConditionTable.Ratios(candidates, mode, IndexFor(obs))` 取该类相对概率（均值归一到 1），与 `ValueWeights` 相乘后重新归一。
+   - 表是均分时 `Ratios` 返回 `null`，结果与旧版**完全一致**（不引入回归）；
+   - 表被实战修正后比例偏离 1，单格期望随之偏移，`Uniform` 标记变为 `false`。
+   - 场次由 `ConditionTable.Mode` 提供，`AuctionPage.UpdateExpected` 每次刷新时写入 `StatsData.Current.Mode`（Core 层不反向依赖 Services）。
+3. 验证：`tools\RecogEval --learn-test` 在数据库副本上写入一次观测，打印「学习前 Uniform=True / 学习后 Uniform=False」并检查全部类 7 列归一。
+
+写回链路：
+
+1. **结算后自动学习**：`AuctionPage.LearnConditionTable` 收集本局可信身份——玩家手动修正的名字（`_settleCorrections`）优先，其次是图案匹配得分 ≥ 0.50 的 `ItemId` —— 在后台线程调 `ConditionTable.Apply(dbPath, pool, hits)`，失败（库被占用/只读）静默跳过。
+2. **导入历史学习**：`ImportPipeline.Run` 同样构造 `ConditionTable.Hit`，改为复用 `ConditionTable.Apply`；`correctedName` 优先于 `itemId`，修正名对不上库就跳过，避免污染。
+3. `Apply` 的更新公式：类内 Dirichlet 后验 `p = (p0·W + hit) / (W + observed)`，`W = 20`；更新后**按类归一**（旧实现是整列归一，粒度错误，已删）。读取时还会先把该表按类归一，避免脏初始值放大。
+
+当前数据库状态：三张表都是**类内均分**（v1.2.8 修复了 `Probability3` 被整列归一化污染的数据），所以估值行为与 v1.2.7 完全一致；结算学习把某件物品抬高后，比例偏离 1 才开始生效。若要改用 α=0.25 反价值先验或其它先验，用 `tools/` 脚本生成后写回表即可，程序不用改。
 
 ### 20.5 工具
 
@@ -866,3 +879,4 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 - `tools/validate_probability2.py`：分条件/分场次、类内价值弹性。
 - `tools/validate_pool.py`：复刻 `Valuation.FilterCandidates` 的候选池层面比较。
 - `tools/fit_prior_alpha.py`：拟合收缩系数 α。
+- `tools\RecogEval --learn-test`：在数据库副本上验证「学习 → 写回 → 再估值」闭环。

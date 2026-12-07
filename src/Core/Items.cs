@@ -16,6 +16,12 @@ public sealed class Item
     public double DropRate { get; init; }
     public string ImageFile { get; init; } = "";
 
+    /// <summary>
+    /// Probability1/2/3 的条件概率：场次 → 7 列（KnownOutline…KnownAll），已按类归一。
+    /// 老库没有概率表时为 null。
+    /// </summary>
+    public Dictionary<string, double[]>? ConditionProbabilities { get; set; }
+
     public int Area => Width * Height;
     public string DisplayName => string.IsNullOrEmpty(Variant) ? Name : $"{Name}·{Variant}";
 }
