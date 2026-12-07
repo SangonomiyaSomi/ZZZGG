@@ -809,3 +809,60 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 
 1. **玩家整箱总价值的权重现在跟着「手动行覆盖了多少格」走**：`playerWeight = 0.80 × (0.20 + 0.80 × 手动行格数 / 总格数)`。只填一行时约 0.18，所有行都填时约 0.80。每格平均单价仍固定 0.85（它本身就是整箱单价）。
 2. **平均单价列**：只有两种情况显示数字——玩家直接填了平均单价，或者「总价值」与「总件数」都是玩家填的。否则显示 `???`。以前它是 `Value ÷ Items` 自动算的，只要价值或件数有一项来自识别，这个除出来的数就是错的。
+
+## 20. 藏品条件概率表（Probability1/2/3、ProbabilityOriginal1/2）
+
+### 20.1 表结构
+
+`Probability1/2/3` 是三种场次各自的「藏品条件概率」表，每行一件藏品（355 行），列：
+
+`CollectionID, AuctionId, ItemName + 7 个条件列`
+
+条件列对应「格子已知哪些信息」：
+
+| 列 | 已知 | 类 = 同键的藏品集合 |
+|---|---|---|
+| `KnownOutline` | 轮廓（尺寸） | (宽, 高) |
+| `KnownQuality` | 品质 | (品质) |
+| `KnownType` | 类型 | (类型) |
+| `KnownOutlineQuality` | 轮廓+品质 | (宽, 高, 品质) |
+| `KnownOutlineType` | 轮廓+类型 | (宽, 高, 类型) |
+| `KnownQualityType` | 品质+类型 | (品质, 类型) |
+| `KnownAll` | 全部 | (宽, 高, 品质, 类型) |
+
+**归一化粒度是「类」不是整列**：每类内部概率和为 1，所以整列和 = 类别数（实测 9/5/6/37/40/27/110）。
+
+### 20.2 初始先验的两种方案
+
+- `ProbabilityOriginal1`：类内均分 `1/N`（旧先验）。
+- `ProbabilityOriginal2`：反价值先验，先归一化再向均分收缩
+  `p_i = (1-α)/N + α · (S - v_i) / (S·(N-1))`，`α = 0.25`。
+
+注意原始公式 `(S - v_i)/S` 在 `N > 2` 时类和为 `N-1`，不是合法概率分布；归一化后的分母是 `S·(N-1)`。
+
+### 20.3 用 83 局历史拟合（`tools/validate_probability.py`、`fit_prior_alpha.py`）
+
+1805 条「知道是哪件」的观测，平均 `-log p`（越小越好）：
+
+| 先验 | -log p |
+|---|---|
+| 类内均分 | 1.8189 |
+| 纯反价值 α=1（归一化后） | 1.8400 |
+| 混合 α=0.25 | **1.8175** |
+| 反价值幂 0.75（`Valuation.ValueWeights`） | 1.9723 |
+
+结论：类内「价值越低越常见」几乎不存在（类内弹性 b ≈ -0.06，逐类中位 +0.08），纯反价值反而更差；保留方向、收缩到 α≈0.25 才有微弱正收益。跨品质/跨类型层面的「便宜的多」现象已由品质、类型、尺寸这些条件维度吸收。
+
+### 20.4 已知问题
+
+1. **Probability1/2/3 目前没有被读取**：`Database.LoadItems` 里 `DropRate = 0`，`Valuation.EstimateFor` 于是永远走 `ValueWeights`（1/(v+1)^0.75），概率表的修正不影响估值。要让表生效，需要在 `Database` 里按条件列加载并替换 `ValueWeights`。
+2. **`ImportPipeline.UpdateProbabilityTable` 的归一化粒度错了**：它对整列求和再除（`columnSum = rows.Values.Sum(v => v[i])`），会把「每类和为 1」压成「整列和为 1」。`Probability3` 已被这样破坏过（列和变成 1）。正确做法是按类归一（同一 `KEYFN` 分组内求和）。
+3. `ImportPipeline` 只从结算 json 的 `items[].itemId` 取身份，识别错的件会污染观测；回灌前应先剔除 `itemId` 与 `correctedName` 不一致的条目。
+
+### 20.5 工具
+
+- `tools/build_original_probability.py`：备份 accdb + 重建 `ProbabilityOriginal1/2`。
+- `tools/validate_probability.py`：类内先验的 -log p、留一法后验、校准表。
+- `tools/validate_probability2.py`：分条件/分场次、类内价值弹性。
+- `tools/validate_pool.py`：复刻 `Valuation.FilterCandidates` 的候选池层面比较。
+- `tools/fit_prior_alpha.py`：拟合收缩系数 α。
