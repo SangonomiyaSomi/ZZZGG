@@ -38,4 +38,5 @@ build/release/
 # ---- 评测产物（tools/RecogEval 输出）----
 tests/eval/
 
+ZZZGG_backup_*.accdb
 ZZZGG.accdb.bak-*

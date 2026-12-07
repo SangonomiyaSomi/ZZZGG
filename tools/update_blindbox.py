@@ -20,7 +20,7 @@ PARAMS = {
     "rich": (1.134, 0.160, 6283600, 24),
 }
 
-backup = DB + ".bak-" + datetime.now().strftime("%Y%m%d%H%M%S")
+backup = os.path.join(ROOT, "ZZZGG_backup_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".accdb")
 shutil.copy2(DB, backup)
 print("备份 ->", backup)
 
