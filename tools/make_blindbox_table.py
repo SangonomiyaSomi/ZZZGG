@@ -15,6 +15,7 @@ import glob
 import json
 import os
 import shutil
+from datetime import datetime
 
 import pyodbc
 
@@ -31,10 +32,9 @@ ROWS = [
 
 
 def main() -> None:
-    backup = os.path.join(ROOT, "data", "ZZZGG.accdb.bak")
-    if not os.path.exists(backup):
-        shutil.copy2(DB, backup)
-        print(f"备份 -> {backup}")
+    backup = os.path.join(ROOT, f"ZZZGG_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.accdb")
+    shutil.copy2(DB, backup)
+    print(f"备份 -> {backup}")
 
     con = pyodbc.connect(DRIVER % DB)
     con.autocommit = True

@@ -870,7 +870,9 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 2. **导入历史学习**：`ImportPipeline.Run` 同样构造 `ConditionTable.Hit`，改为复用 `ConditionTable.Apply`；`correctedName` 优先于 `itemId`，修正名对不上库就跳过，避免污染。
 3. `Apply` 的更新公式：类内 Dirichlet 后验 `p = (p0·W + hit) / (W + observed)`，`W = 20`；更新后**按类归一**（旧实现是整列归一，粒度错误，已删）。读取时还会先把该表按类归一，避免脏初始值放大。
 
-当前数据库状态：三张表都是**类内均分**（v1.2.8 修复了 `Probability3` 被整列归一化污染的数据），所以估值行为与 v1.2.7 完全一致；结算学习把某件物品抬高后，比例偏离 1 才开始生效。若要改用 α=0.25 反价值先验或其它先验，用 `tools/` 脚本生成后写回表即可，程序不用改。
+当前数据库状态：三张表都已按「场次品质先验」灌好（见 §20.6），读取即生效。若要改用 α=0.25 反价值先验或其它先验，用 `tools/` 脚本生成后写回表即可，程序不用改。
+
+备份约定：数据库备份一律命名为 `ZZZGG_backup_YYYYMMDD_HHmmss.accdb`（保留 `.accdb` 扩展名，不要写成 `xxx.accdb.bak`）。
 
 ### 20.5 工具
 
@@ -880,3 +882,41 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 - `tools/validate_pool.py`：复刻 `Valuation.FilterCandidates` 的候选池层面比较。
 - `tools/fit_prior_alpha.py`：拟合收缩系数 α。
 - `tools\RecogEval --learn-test`：在数据库副本上验证「学习 → 写回 → 再估值」闭环。
+
+## 21. 场次品质先验（`tools/seed_quality_prior.py`）
+
+### 21.1 为什么要乘场次品质概率
+
+条件列只说明「格子里已知哪些字段」。当条件里**不含品质**时，同一件藏品在不同场次的相对概率并不相同：
+
+    P(藏品 | 条件, 场次) ∝ P(条件 | 藏品) × P(品质 | 场次)
+
+例如「战术装备、2×1 格」这个类里，C 级件在入门场很常见，Z 级件（骸影·焚昼余火之类）几乎没有；到了富豪场，C 级占比明显下降、Z 级才有机会出现。三种场次若用同一套类内概率，入门场会把 Z 级件估得偏高、富豪场把 C 级件估得偏高。
+
+### 21.2 P(品质|场次) 实测（84 局 `data/history/settle-*.json`，按件数）
+
+| 场次 | C | B | A | S | Z | 件数 |
+|---|---:|---:|---:|---:|---:|---:|
+| 大众场 common | 51.2% | 35.8% | 11.1% | 1.2% | 0.6% | 162 |
+| 新贵场 newrich | 23.7% | 27.3% | 30.6% | 17.6% | 0.9% | 586 |
+| 富豪场 rich | 15.5% | 16.1% | 37.2% | 27.0% | 4.2% | 645 |
+
+与实测的手感一致：大众场 C 过半、Z 几乎不出现；富豪场 A/S 合计 63%、Z 接近 4%。
+
+### 21.3 写入规则
+
+对 `Probability1/2/3`（分别对应 common/newrich/rich）的每一列：
+
+- 含品质的列（`KnownQuality`、`KnownOutlineQuality`、`KnownQualityType`、`KnownAll`）：类内已经是同品质，保持均分 `1/n`；
+- 不含品质的列（`KnownOutline`、`KnownType`、`KnownOutlineType`）：类内按 `P(品质|场次)` 分配，同品质内再均分；
+- 每列按类归一到 1（`seed_quality_prior.py` 写完会校验，异常数为 0）。
+
+写完后程序读取即生效：`ConditionTable.Ratios` 返回的类内比例不再等于 1，`Valuation.EstimateFor` 会把它乘到价值权重上。例如「2×1 战术装备」的 `KnownOutline` 列，`微创药剂(C)` 在 common 是 0.0453、rich 是 0.0084；`传奇武备·命破-Lv.60(Z)` 在 common 是 0.00055、rich 是 0.00226——正好是「入门场 C 常见、富豪场 Z 才有」。
+
+### 21.4 与后续学习的关系
+
+品质先验只是**初始值**。每次结算后 `ConditionTable.Apply` 做的是以当前表为均值的 Dirichlet 更新（`W = 20` 等效先验样本数），观测会逐渐把某件物品的概率拉向真实频率；先验只决定「起步方向」，不会永久压住数据。
+
+### 21.5 备份
+
+脚本写库前会复制一份 `ZZZGG_backup_YYYYMMDD_HHmmss.accdb`。约定备份名统一为 `ZZZGG_backup_[time].accdb`，不要用 `xxx.accdb.bak` 这类改扩展名的写法。

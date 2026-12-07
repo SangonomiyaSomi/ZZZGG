@@ -358,6 +358,11 @@ internal static class Program
         Console.WriteLine("类 = S 2x2，列 KnownOutlineQuality");
         Console.WriteLine("前: " + Rates(cls));
 
+        var wide = pool.Where(i => i.Width == 2 && i.Height == 2).ToList();
+        var wid = wide.Select(i => i.ConditionProbabilities?["rich"]?[ConditionTable.Outline] ?? 0).ToList();
+        Console.WriteLine($"2x2 类 KnownOutline 列（不含品质）：n={wid.Count} " +
+                          $"min={wid.Min():F5} max={wid.Max():F5} 比值={(wid.Max() / Math.Max(wid.Min(), 1e-9)):F1}");
+
         var hits = new List<ConditionTable.Hit>();
         for (var n = 0; n < 3; n++)
             hits.Add(new ConditionTable.Hit("rich", cls[0].AuctionId, ConditionTable.OutlineQuality));

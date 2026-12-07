@@ -34,7 +34,7 @@ KEYFN = {
 
 # 1. 备份（当天只留一份）
 stamp = datetime.datetime.now().strftime("%Y%m%d")
-backup = os.path.join(ROOT, f"ZZZGG.accdb.bak-{stamp}")
+    backup = os.path.join(ROOT, f"ZZZGG_backup_{stamp}.accdb")
 if not os.path.exists(backup):
     shutil.copy2(DB, backup)
     print("backup ->", backup)
