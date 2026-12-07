@@ -33,6 +33,7 @@ internal static class Program
         if (args.Contains("--blindbox")) return BlindBoxMain();
         if (args.Contains("--learn-test")) return LearnTest();
         if (args.Contains("--reset-test")) return ResetTest();
+        if (args.Contains("--expected")) return ExpectedMain();
 
         var dbPath = Path.Combine(_root, "ZZZGG.accdb");
         if (!File.Exists(dbPath))
@@ -663,6 +664,65 @@ internal static class Program
         public string Top3 = "";
         public double Top3Score;
         public string Verdict = "";
+    }
+
+    /// <summary>
+    /// 回放全部历史局：用「每格候选池期望（不乘任何场次系数）」算出整箱期望，
+    /// 与结算的 boxValue 对比，给每个场次拟合一个整箱校准系数。
+    /// </summary>
+    private static int ExpectedMain()
+    {
+        var dbPath = Path.Combine(_root, "ZZZGG.accdb");
+        var pool = Database.LoadItems(dbPath);
+        var hues = Database.LoadQualityHues(dbPath);
+        Console.WriteLine($"pool = {pool.Count}");
+
+        var rows = new List<(string Stem, string Mode, double Exp, double Box, int Items)>();
+        foreach (var json in Directory.GetFiles(Path.Combine(_root, "data", "history"), "settle-*.json").OrderBy(f => f))
+        {
+            var png = Path.ChangeExtension(json, ".png");
+            if (!File.Exists(png)) continue;
+            string? mode;
+            double box;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(json));
+                var rootEl = doc.RootElement;
+                mode = rootEl.TryGetProperty("mode", out var m) ? m.GetString() : null;
+                box = rootEl.TryGetProperty("boxValue", out var b) && b.ValueKind == JsonValueKind.Number ? b.GetDouble() : 0;
+            }
+            catch
+            {
+                continue;
+            }
+            if (string.IsNullOrEmpty(mode) || box <= 0) continue;
+
+            using var bgr = Cv2.ImRead(png, ImreadModes.Color);
+            if (bgr.Empty()) continue;
+            var scan = Scanner.ReadBoard(bgr, pool, hues);
+            if (scan is null || scan.Board.Items.Count == 0) continue;
+
+            var exp = scan.Estimates.Sum(e => e.Expected);
+            rows.Add((Path.GetFileNameWithoutExtension(json), mode, exp, box, scan.Board.Items.Count));
+        }
+
+        var outPath = EvalPath("expected.csv");
+        using (var w = new StreamWriter(outPath, false, new UTF8Encoding(true)))
+        {
+            w.WriteLine("stem,mode,expected,box,ratio,items");
+            foreach (var r in rows)
+                w.WriteLine($"{r.Stem},{r.Mode},{r.Exp:F0},{r.Box:F0},{(r.Box > 0 ? r.Exp / r.Box : 0):F3},{r.Items}");
+        }
+
+        Console.WriteLine($"cases = {rows.Count}");
+        foreach (var grp in rows.GroupBy(r => r.Mode))
+        {
+            var ratios = grp.Select(r => r.Exp / r.Box).OrderBy(x => x).ToList();
+            var median = ratios[ratios.Count / 2];
+            Console.WriteLine($"{grp.Key,-8} n={ratios.Count,3}  ratio median={median:F3}  mean={ratios.Average():F3}  factor={1.0 / median:F3}");
+        }
+        Console.WriteLine("csv = " + outPath);
+        return 0;
     }
 
     /// <summary>

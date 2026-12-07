@@ -112,9 +112,12 @@ public static class ValueModel
     /// </summary>
     private static readonly Dictionary<string, double> Defaults = new()
     {
-        ["common"] = 1.037,
-        ["newrich"] = 2.971,
-        ["rich"] = 2.092,
+        // v1.3.0 用 68 局历史回放重新拟合（裸候选池期望 vs 结算箱值的中位比倒数）：
+        // common 1.13 / newrich 0.70 / rich 0.82 → 0.88 / 1.43 / 1.22。
+        // 旧值 1.04 / 2.97 / 2.09 会把信息很全的局抬到实际的 2 倍以上。
+        ["common"] = 0.883,
+        ["newrich"] = 1.427,
+        ["rich"] = 1.222,
     };
 
     private static Dictionary<string, double>? _factors;
@@ -130,7 +133,12 @@ public static class ValueModel
                 if (File.Exists(path))
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllText(path));
-                    if (doc.RootElement.TryGetProperty("factors", out var f) && f.ValueKind == JsonValueKind.Object)
+                    // version < 2 是旧的 1.04/2.97/2.09 校准，会把信息很全的局抬到 2 倍以上，直接忽略。
+                    var currentVersion = doc.RootElement.TryGetProperty("version", out var ver)
+                                         && ver.TryGetInt32(out var v) && v >= 2;
+                    if (currentVersion
+                        && doc.RootElement.TryGetProperty("factors", out var f)
+                        && f.ValueKind == JsonValueKind.Object)
                     {
                         _factors = new Dictionary<string, double>(Defaults);
                         foreach (var p in f.EnumerateObject())
@@ -160,7 +168,7 @@ public static class ValueModel
         {
             Directory.CreateDirectory(AppPaths.DataDir);
             var json = JsonSerializer.Serialize(
-                new { updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), factors = merged },
+                new { version = 2, updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), factors = merged },
                 new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
             File.WriteAllText(Path.Combine(AppPaths.DataDir, "calibration.json"), json);
         }

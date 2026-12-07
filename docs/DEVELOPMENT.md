@@ -953,3 +953,43 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 ### 21.5 备份
 
 脚本写库前会复制一份 `ZZZGG_backup_YYYYMMDD_HHmmss.accdb`。约定备份名统一为 `ZZZGG_backup_[time].accdb`，不要用 `xxx.accdb.bak` 这类改扩展名的写法。
+
+## 22. 估值排查：为什么信息齐全时反而高估 2 倍（v1.3.0）
+
+### 22.1 现象
+
+富豪场一局 25 件、品质/尺寸全部识别出（`auction.expected = 10,730,353`），实际结算箱值 `boxValue = 5,596,650`——界面期望是实际的 **1.92 倍**。玩家信息越全、越信这个数字，就越容易按上限出价亏钱。
+
+### 22.2 根因（三层叠加）
+
+1. **旧的场次级校准**：`data\calibration.json` 里 `factors = {common 1.037, newrich 2.971, rich 2.092}`，`BuildScale` 把它乘到**每一格**的期望上。这组数是 v1.2.4 之前的粗校准，当时的池期望普遍偏低；识别管线迭代后裸池期望已经接近实际，再乘 2.09 就翻倍。
+2. **「认出具体件」也乘系数**：`Estimate.Expected` 原先对 `Only.Value × ValueScale` 同样生效，`KnownValue` 又乘了 `tbBlindBox.K`，已知件也被放大。
+3. **概率表在这种局里不参与**：品质已知时 `ConditionTable.Ratios` 在类内是均分，返回 null（`Uniform` 仍为 true），所以「新的概率表」对估价几乎没有影响——用户观察到的「没感觉概率表起作用」是真的。
+
+### 22.3 修复
+
+- `Estimate.Expected`：`Only?.Value` 直接返回基准价，不乘任何系数；只有候选未知时才乘 `ValueScale`。
+- `AuctionPage.KnownValue` / `RefreshCapture`：去掉 `× tbBlindBox.K`，认出具体件就是数据库基准价（实测 `boxValue ≈ Σ件值`，ratio≈1.00）。
+- `ValueModel.Defaults` 与 `data\calibration.json` 重新拟合：用 `harness --expected` 回放 68 局，算「裸候选池期望 / 结算箱值」的中位比，取倒数：
+
+| 场次 | 回放中位 ratio | 新 factor | 旧 factor |
+|---|---:|---:|---:|
+| common | 1.133 | 0.883 | 1.037 |
+| newrich | 0.701 | 1.427 | 2.971 |
+| rich | 0.818 | 1.222 | 2.092 |
+
+- `calibration.json` 加 `version: 2`；读取时 `version < 2` 直接忽略、用新 `Defaults`，避免老用户的旧文件继续生效。`ApplyFactors` 写回时也带 `version: 2`。
+
+### 22.4 验证
+
+- `harness --expected` 输出 `tests\eval\expected.csv`（stem/mode/expected/box/ratio/items），median 校准后各场次中位 ratio ≈ 1.00。
+- 识别回归 `harness --masked`：`hit=33 hint=8 wrong=1 none=15 / 57`，与改动前同量级。
+- `dotnet build src\ZZZGG.csproj`：0 错误（保留既有 CS8629 警告）。
+
+### 22.5 仍存在的局限（后续可做）
+
+同一 `(品质, 尺寸)` 类的候选池期望只是一个平均值，单局抽到贵件/贱件的波动仍然很大（回放 ratio 的 P25~P75 很宽）。没有认出具体件时，期望再准也只能是「平均」；想继续降低误差，方向是：
+
+1. 识别出更多具体件（`--masked` 还有 15 块 none，都是 1×1 武备/布摆件的近色变体）；
+2. 把「上限」从「P90 箱值」改成「建议出价」，并在界面上明确「上限≠期望」，避免玩家按上限出价；
+3. 用覆盖率和已知信息量给期望加一个「可信度折扣」，信息越少越保守。

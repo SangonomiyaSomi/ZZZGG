@@ -33,7 +33,11 @@ public sealed class Estimate
     /// </summary>
     public double ValueScale { get; set; } = 1.0;
 
-    public double Expected => (Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum()) * ValueScale;
+    /// <summary>
+    /// 期望价值。已认出具体藏品时就是它的数据库基准价（不再乘任何场次/品质系数）；
+    /// 只有候选未知时才用概率加权，并允许 ValueScale 修正。
+    /// </summary>
+    public double Expected => Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum() * ValueScale;
 
     /// <summary>候选少到可以直接列出名字给玩家看。</summary>
     public bool NearlyKnown => Candidates.Count is > 1 and <= 3;

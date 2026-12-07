@@ -200,8 +200,10 @@ public sealed partial class AuctionPage : Page
     }
     private MonteCarlo.Result? _lastMonteCarlo;
     /// <summary>
-    /// 场次级校准：ModeFactor 是实测的「真实价值 ÷ 候选池均分估值」，
-    /// 直接乘到每个格子的期望上。学过有效单价时再叠一层品质缩放。
+    /// 场次级校准：ModeFactor 是「真实箱值 ÷ 候选池期望」的实测中位比倒数，
+    /// 乘到每个格子的期望上。v1.3.0 用 68 局回放重新拟合为 0.88 / 1.43 / 1.22
+    /// （旧值 1.04 / 2.97 / 2.09 会把信息很全的局抬到实际的 2 倍以上）。
+    /// 已认出具体藏品时不再乘任何系数（见 <see cref="KnownValue"/>）。
     /// </summary>
     private static Dictionary<string, double> BuildScale(string modeId)
     {
@@ -214,14 +216,15 @@ public sealed partial class AuctionPage : Page
     private Dictionary<int, double> _poolValueById = new();
 
     /// <summary>
-    /// 这一格认出具体藏品时，真实价值 = 基准价 × 场次倍数（tbBlindBox.K）；
+    /// 这一格认出具体藏品时，价值就是数据库里的基准价（结算箱值 = 件值之和，
+    /// 实测 ratio≈1.00，不要再乘 tbBlindBox.K，否则整箱会系统性高估）。
     /// 认不出来返回 null，交给候选池期望去估。
     /// </summary>
     private double? KnownValue(PlacedItem item)
     {
         if (item.ItemId is not { } id) return null;
         if (!_poolValueById.TryGetValue(id, out var value) || value <= 0) return null;
-        return value * BlindBoxModels.K(StatsData.Current.Mode);
+        return value;
     }
 
     // 玩家手标的「这格我知道是什么藏品」：勾上之后期望价值可以手动填真实价格
@@ -801,7 +804,7 @@ public sealed partial class AuctionPage : Page
             cell.OutlineOverridden = _outlineOverrides.ContainsKey(key);
 
             double? known = cell.ItemId is { } id && _poolValueById.TryGetValue(id, out var poolValue)
-                ? poolValue * BlindBoxModels.K(StatsData.Current.Mode)
+                ? poolValue
                 : null;
             cell.DisplayValue = cell.UserKnown && cell.UserValue is { } uv
                 ? uv
