@@ -28,16 +28,17 @@ public sealed class Estimate
     public Item? Only => Known ?? (Candidates.Count == 1 ? Candidates[0] : null);
 
     /// <summary>
-    /// 该品质的「有效单价 / 池子均价」。游戏爆率偏向便宜货时它会小于 1，
-    /// 由 ValueModel 从实战数据反解出来；样本不够时恒为 1，不影响估值。
+    /// 该品质的「有效单价 / 池子均价」。保留字段只为兼容旧调用点；
+    /// v1.3.1 起不再乘到单格期望上——单格期望必须 ≤ 候选里的最高价值，
+    /// 场次校准只在整箱层做（见 AuctionPage.UpdateExpected）。
     /// </summary>
     public double ValueScale { get; set; } = 1.0;
 
     /// <summary>
-    /// 期望价值。已认出具体藏品时就是它的数据库基准价（不再乘任何场次/品质系数）；
-    /// 只有候选未知时才用概率加权，并允许 ValueScale 修正。
+    /// 期望价值。已认出具体藏品时就是它的数据库基准价；
+    /// 否则是候选池的概率加权平均（数学上不会超过候选最高价）。
     /// </summary>
-    public double Expected => Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum() * ValueScale;
+    public double Expected => Only?.Value ?? Candidates.Zip(Probabilities, (it, p) => p * it.Value).Sum();
 
     /// <summary>候选少到可以直接列出名字给玩家看。</summary>
     public bool NearlyKnown => Candidates.Count is > 1 and <= 3;
@@ -55,9 +56,9 @@ public sealed class Estimate
         foreach (var (value, p) in pairs)
         {
             cumulative += p;
-            if (cumulative >= q) return value * ValueScale;
+            if (cumulative >= q) return value;
         }
-        return pairs[^1].Value * ValueScale;
+        return pairs[^1].Value;
     }
 }
 
@@ -153,12 +154,6 @@ public static class Valuation
             Probabilities = probs,
             Uniform = uniform && !tableApplied,
         };
-
-        if (valueScale is not null && obs.Quality is not null
-            && valueScale.TryGetValue(obs.Quality, out var scale) && scale > 0)
-        {
-            estimate.ValueScale = scale;
-        }
 
         return estimate;
     }

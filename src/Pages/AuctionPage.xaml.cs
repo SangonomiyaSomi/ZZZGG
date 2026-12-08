@@ -1485,7 +1485,10 @@ public sealed partial class AuctionPage : Page
         }
 
         var coverage = allCells > 0 ? (double)knownCells / allCells : 0;
-        var sum = knownSum + unknownSum * (1 - coverage);
+        // 场次校准只乘「没认出来的部分」：已识别件用数据库真值（实测箱值≈件值之和），
+        // 单格期望本身不能超过候选最高价，否则 S/Z 会出现「期望 > 候选最高」的荒唐数字。
+        var modeFactor = ValueModel.ModeFactor(mode);
+        var sum = knownSum + unknownSum * (1 - coverage) * modeFactor;
 
         var baseValue = sum > 0 ? sum : fallback;
 
