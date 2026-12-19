@@ -1,8 +1,9 @@
 import json
+import os
 import numpy as np
 from PIL import Image
 
-ROOT = r"D:\Somi\OneDrive\Documents\Deepseek Harness\Workspace\Vibe Coding\ZZZGG"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASES = [
     ("settle-20261206-042413", 7, 6, "assets\\images\\4360030_玉米布摆件.png"),
     ("settle-20261206-055741", 2, 8, "assets\\images\\4333514_高阶异体刃·格挡.png"),

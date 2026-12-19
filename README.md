@@ -39,7 +39,7 @@
 
 注意：
 - ZZZGG 是 x64 程序，**必须装 64 位 Access Runtime**；只装 32 位仍会提示「提供程序未注册」。
-- 如果已经装了含 Access 的 64 位 Microsoft 365 或 Access 2016 及以上，通常系统里已有该驱动（作者环境就是 Microsoft 365），无需再装。
+- 如果已经装了含 Access 的 64 位 Microsoft 365 或 Access 2016 及以上，通常系统里已有该驱动（沧海的环境就是 Microsoft 365），无需再装。
 - 机器上已有其他即点即用版 Office 时，Runtime 会按现有 Office 的版本匹配安装。
 
 ## 目录结构

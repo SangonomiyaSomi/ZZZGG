@@ -1,7 +1,7 @@
-import json, sys
+import json, os, sys
 from PIL import Image, ImageDraw
 
-ROOT = r"D:\Somi\OneDrive\Documents\Deepseek Harness\Workspace\Vibe Coding\ZZZGG"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASES = [
     ("settle-20261206-042413", 7, 6, r"assets\images\4360030_玉米布摆件.png"),
     ("settle-20261206-055741", 2, 8, r"assets\images\4333511_基础异体刃·格挡.png"),
