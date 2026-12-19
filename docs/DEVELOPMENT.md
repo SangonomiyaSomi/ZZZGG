@@ -1,174 +1,159 @@
-# ZZZGG · 绝区零「赌神」盲盒估价器
+# ZZZGG · 绝区零「赌神」盲盒估价器 · 开发文档
 
-> 给《绝区零》拍卖玩法做的一个截图识别 + 估值工具。盯着游戏画面，自动识别盲盒板面上每件藏品的品质和轮廓，算出这一箱大致值多少钱。
+> 给《绝区零》拍卖玩法做的一个截图识别 + 估值工具。盯着游戏画面，自动识别盲盒板面上每件藏品的品质、轮廓和类型，算出这一箱大致值多少钱。
 >
 > 项目代号 **ZZZGG**（Zenless Zone Zero Gambling God）。
+>
+> **文档基准：v1.3.3（2026-12-20 重整）· 整理：沧海**
+>
+> 阅读提示：§1–§15 已按当前代码与数据库重写；§16–§24 保留各版本的设计、实验和排障记录，早期参数的取值以标注为准。现行结论看 §4（表结构）、§8（概率）、§20–§21（条件概率细节）、§22–§24（v1.3.x 估值修复）。
 
-数据库文件：`ZZZGG.accdb`（Microsoft Access 2016+ 格式，结构版本 3.0）
-数据来源：`dukezzz-pages-test-codex-pages-test\docs\auction-catalog.json`（图鉴站开源数据 v3.4.0）
-现状：**355 件藏品已入库**，图片 355 张，品质/类型/轮廓/价值全部就绪，爆率留空等程序计算。
-
-配套脚本：
-
-| 脚本 | 作用 |
-|---|---|
-| `build\create_db.ps1` | 重建空库（结构 + 字典 + 配置），`-Force` 会清空数据 |
-| `tools\import_auction.py` | 从图鉴仓库导入全部藏品 + 导出 PNG 图标，幂等可重跑 |
-| `tools\read_db.py` | Python 读取示例 + 数据体检 |
+- **交付形态**：`src\` 的 WinUI 3 桌面版（x64 单文件 exe）；`legacy\python\` 只是早期原型，不参与发布。
+- **数据库**：`ZZZGG.accdb`（Microsoft Access 2016+ 格式，`SchemaVersion=3.0`），355 件藏品、355 张藏品图、6 个类型图标。
+- **运行时**：Windows 10/11 x64 + .NET 9 桌面运行时 + Windows App Runtime 1.7 + **64 位 Microsoft Access Runtime**（提供 `Microsoft.ACE.OLEDB.12.0`）。安装与报错处理见 §16.1、§24 和 README。
+- **现行概率口径**：三张条件概率表 `Probability1/2/3`，每件藏品有 **7 个条件列**；`ProbabilityInitial1/2/3` 是重置快照。`tbCollection.DropRate` 的旧设计已废弃，当前库中也没有这一列（§8、§20、§21）。
 
 ---
 
 ## 1. 目录结构
 
 ```
-ZZZGG\
-├─ ZZZGG.accdb                     数据库本体
-├─ .gitignore
-├─ src\                      WinUI3 界面（最终形态，输出 ZZZGG.exe）
+ZZZGG/
+├─ ZZZGG.accdb                     数据库本体（藏品、字典、模型参数、条件概率）
+├─ README.md / README.en.md / README.ja.md
+├─ docs/DEVELOPMENT.md             本文档
+├─ assets/
+│  ├─ images/                      355 张藏品 PNG（文件名 = 数据库 ImageFile）
+│  └─ types/                       6 个类型图标 PNG（文件名 = 类型名）
+├─ src/                            WinUI 3 交付版（C#）
 │  ├─ ZZZGG.csproj
-│  ├─ Core\                        识别/估值引擎（C#）
-│  ├─ Services\                    多语言、设置、概率、统计
-│  ├─ Pages\                       主界面 / 图鉴 / 局内 / 设置
-│  └─ languages\                   外挂语言包 zh-CN / zh-TW / en-US / ja-JP
-├─ legacy\python\                  早期 Python 原型（不参与发布，留作参考）
-│  ├─ main.py                      单张截图 → 估值表
-│  ├─ live.py                      实时截图 → 悬浮窗
-│  └─ app\                         读库 / 估值 / 抓屏 / 视觉
-├─ tests\                          样本截图（识别回归用例）
-├─ assets\
-│  ├─ images\                      藏品图片 355 张 PNG（导入时自动生成，7.1 MB）
-│  └─ types\                       类型图标 PNG 6 个（文件名 = 类型名，模板匹配用）
-├─ dukezzz-pages-test-codex-pages-test\   图鉴站源码（数据源，约 950 MB，已 gitignore）
-├─ build\
-│  └─ publish.ps1                  一键发布（单文件 + 复制 languages）
-├─ tools\
-│  ├─ create_db.ps1                重建表结构
-│  ├─ import_auction.py            导入器
-│  └─ read_db.py                  读取示例 + 体检
-└─ README.md                      本说明
+│  ├─ Core/                        抓屏、定位、识别、估值、概率表、盲盒模型、数据库访问
+│  ├─ Services/                    设置、主题、多语言、统计、概率 JSON、路径、数据库提示文案
+│  ├─ Pages/                       主界面 / 局内 / 图鉴 / 设置
+│  └─ languages/                   外挂语言包 zh-CN / zh-TW / en-US / ja-JP
+├─ legacy/python/                  早期 Python 原型（不参与发布，仅历史参考）
+├─ build/
+│  ├─ publish.ps1                  发布单文件到 src\publish\ 并复制 languages
+│  └─ release.ps1                  打成可分发的 ZZZGG-<版本>.zip
+├─ tools/                          建库/导入、先验种子、概率实验、盲盒拟合、回归工具 RecogEval
+└─ data/                           运行时生成（gitignore：settings/stats/probability/calibration/history 等）
 ```
+
+- `data\` 不在仓库里：新克隆或刚解压的发布包不会带它，第一次运行或首次学习后才会生成。
+- 第三方图鉴源码目录、回归截图、评测输出、`src\publish\`、`build\release\` 都不入库（见 `.gitignore`）。
+- `tools\` 里的脚本按用途分：建库与导入（`import_auction.py`、`create_db.ps1`）、条件概率（`seed_quality_prior.py`、`validate_probability*.py`、`tune_*.py`、`prob_analysis.py`、`prob_plots.py`）、盲盒价值模型（`blindbox_*.py`、`make_blindbox_table.py`、`update_blindbox.py`、`plot_blindbox.py`）、其它分析与画图。早期脚本不一定跟上了最新表结构，见 §8.4、§11。
 
 ---
 
 ## 2. 数据从哪来
 
-图鉴站作者把站点开源后，藏品数据在 `docs\auction-catalog.json`，每条对应游戏里的一件藏品：
+藏品数据来自 [dotty77/dukezzz-pages-test](https://github.com/dotty77/dukezzz-pages-test) 的开源图鉴（`docs/auction-catalog.json`，`DataVersion=3.4.0`）。本地若保留那份约 950 MB 的源码仓库，目录名是 `dukezzz-pages-test-codex-pages-test/`，已 gitignore。
 
-| 游戏字段 | 数据库字段 | 说明 |
+| 图鉴字段 | 数据库字段 | 说明 |
 |---|---|---|
-| `id` | `AuctionId` | 游戏内唯一 ID，如 `4150001` |
-| `name` / `nameEn` | `ItemName` | 中文名，最长 15 字 |
-| `variantLabel` | `VariantLabel` | 只有「哲款 / 铃款」两种，22 件有；其余为空 |
-| `price` | `ItemValue` | 300 ~ 4,000,000 |
-| `size`（如 `2×1`） | `WidthCells` / `HeightCells` | 拆成两个整数 |
+| `id` | `tbCollection.AuctionId` | 游戏内唯一 ID，如 `4150001` |
+| `name` / `nameEn` | `ItemName` | 藏品名 |
+| `variantLabel` | `VariantLabel` | 「哲款 / 铃款」等区分，其余为空 |
+| `price` | `ItemValue` | 数据库基准价（游戏内价值） |
+| `size`（如 `2×1`） | `WidthCells` / `HeightCells` | 拆成宽、高两个整数；是宽×高，不是行×列 |
 | `rarity`（1~5） | `QualityCode` | 1=C 2=B 3=A 4=S 5=Z |
 | `category` | `CategoryName` | 6 大类之一 |
 | `description` | `ItemDesc` | 描述文本 |
 | `icon` | `IconSource` | 原路径，留作追溯 |
-| — | `ImageFile` | 导入时用 PIL 转成 `{id}_{名称}.png` 存进 `assets\images\` |
+| — | `ImageFile` | 导入时转成 PNG 存到 `assets\images\`，库里只存文件名 |
 
-导入命令（图鉴更新后重跑即可，按 `AuctionId` 覆盖写，不会重复）：
+导入/更新命令（64 位 Python + `pyodbc` + Pillow）：
 
-```
+```powershell
 python tools\import_auction.py
 ```
 
-导入器同时会做三件事：升级表结构（幂等）、导出/更新图片、写入 `tbSettings` 配置。
+导入器按 `AuctionId` 幂等覆盖，同时升级旧库缺的列、更新图片和 `tbSettings`。
 
-### 两个数据特点，程序必须知道
+两个数据特点，程序必须知道：
 
-1. **重名**：11 组藏品同名，只在「款式」上区分（哲款 / 铃款，ID 前缀 `4120111` vs `4120211`），图标也不同。所以唯一索引建在 `(ItemName, VariantLabel)` 上，不能只按名称唯一。
-2. **共用图标**：10 组藏品图标完全相同（如「高阶武备 Lv.40 / Lv.50」同图不同名、不同 size），所以图片文件名必须带 ID，不能只用名字。
+1. **重名**：同名藏品靠「款式」区分，唯一索引建在 `(ItemName, VariantLabel)`，不能只按名称唯一。
+2. **共用图标**：存在不同藏品共用同一图标的情况，所以图片文件名必须带 ID，不能只用名称。
 
-### 动态图
-
-图鉴里 171 个物品是动态图，实现方式是**精灵表逐帧播放**（`docs\assets\items\manifest.json`：8 列 × 8 行、256×256 每帧、24fps、可分多段）。355 件拍卖藏品里真正有动画的是 **42 件（S 级 14 件、Z 级 28 件）**，已标在 `IsAnimated`。
-
-数据库只存静态首帧。程序做图像识别时，S/Z 级要对 `IsAnimated=True` 的件放宽匹配阈值（或者干脆不靠图标认 S/Z，直接靠颜色认品质）。
+**动态图**：图鉴里的动态物品用精灵表逐帧播放；355 件藏品里带 `IsAnimated=True` 的是 42 件（S 14、Z 28）。数据库只存静态首帧。程序对图案匹配（`MaskedMatcher`）另有阈值与多尺度补偿，见 §16.3.1，不要仅凭“会动”就放弃匹配。
 
 ---
 
-## 3. 五分钟上手
+## 3. 数据库速览
 
-### 3.1 打开数据库
+只使用发布版不需要装完整 Access，只需 64 位 Access Runtime 提供驱动；要手工编辑 `ZZZGG.accdb` 才需要 Access（或通过脚本）。
 
-双击 `ZZZGG.accdb`。库里没有宏代码，不会弹安全警告。等你做完第 10 节的窗体（含 VBA），再打开会出黄色警告条，点 **「启用内容」**，否则图片预览不生效。
+### 3.1 当前实际对象（2026-12-20 从仓库内 `ZZZGG.accdb` 核对）
 
-### 3.2 认识对象
+| 对象 | 行数 | 作用 |
+|---|---:|---|
+| `tbCollection` | 355 | **藏品主表**，一行一件；现行列见 §4 |
+| `tbQuality` | 5 | 品质字典：C/B/A/S/Z、颜色与色相 |
+| `tbCategory` | 6 | 类型字典与图标文件名 |
+| `tbSettings` | 10 | 键值配置：`BoxColumns=12`、`BoxRows=10`、`BoxCells=120`、`BoxMinCells=96`、`SchemaVersion=3.0` 等 |
+| `tbBlindBox` | 3 | 三档场次的整箱价值模型 `K / LogSigma / MedianBox / SampleCount`（§19） |
+| `Probability1/2/3` | 各 355 | **现行条件概率表**：大众 / 新贵 / 富豪三场次各一张，随学习更新 |
+| `ProbabilityInitial1/2/3` | 各 355 | 三张现行表的初始快照；设置页「重置概率」从这里写回（§20.6） |
+| `ProbabilityOriginal1/2` | 各 1065 | 早期两种先验实验（类内均分、反价值 α=0.25）× 三场次，带 `Mode` 列；**现行程序不读取**（§20.2） |
 
-| 对象 | 作用 |
-|---|---|
-| `tbCollection` | **主表**，一条记录 = 一件藏品，99% 的时间在这里 |
-| `tbQuality` | 品质字典：C/B/A/S/Z + 参考色 + 色卡色相 + 局内色相 |
-| `tbCategory` | 类型字典：6 大类 + 图标文件名 |
-| `tbSettings` | 程序配置（箱子规格、爆率口径、结构版本） |
-| `qryCollection` | 视图，把宽高拼成 `3x2` 显示，只读 |
+> 早期文档提到的 `qryCollection` 视图在当前库里不存在；需要宽高字符串时由程序或 SQL 现场拼。
+> `tbSettings.DropRateUnit=待定` 是早期 `DropRate` 方案留下的配置项，现行条件概率不使用它。
 
-### 3.3 录入一条新藏品（图鉴还没收录的）
+### 3.2 录入一条新藏品（图鉴还没收录时）
 
-1. 双击 `tbCollection` 打开数据表视图，滚到最后一行（行首 `*`）。
-2. 填：**名称**（必填）、**图片文件**、**价值**、**宽/高**、**品质/类型**（下拉）、**爆率**（留空）。
-3. 切到下一行自动保存。
-
-> 名称重复会直接报错。同名不同款时，把「款式」填上（哲款/铃款），就不算重复。
+1. 先备份 `ZZZGG.accdb`。
+2. 在 `tbCollection` 增加一行：**名称**（必填）、**图片文件**、**价值**、**宽/高**、**品质/类型**，图片放进 `assets\images\`。
+3. 不要把「条件概率」当藏品固定属性手填；7 个条件列、初始快照与学习值分别由 `tools\seed_quality_prior.py` 和程序维护（§8、§20）。
 
 ---
 
 ## 4. 表结构
 
-### tbCollection（主表）
+### tbCollection（主表，15 列，现行库无 `DropRate`）
 
 | 字段名 | 标题 | 类型 | 说明 |
 |---|---|---|---|
 | CollectionID | ID | 自动编号 | 主键 |
 | AuctionId | 游戏ID | 长整型 | 唯一，来自图鉴 `id` |
 | ItemName | 名称 | 短文本 100 | 必填，配合款式唯一 |
-| VariantLabel | 款式 | 短文本 10 | 哲款/铃款，可空 |
-| ImageFile | 图片文件 | 短文本 255 | 只存文件名 |
-| ItemValue | 价值 | 货币 | 游戏内价值 |
+| VariantLabel | 款式 | 短文本 10 | 哲款/铃款等，可空 |
+| ImageFile | 图片文件 | 短文本 255 | 只存文件名，不含路径 |
+| ItemValue | 价值 | 货币 | 数据库基准价，游戏内价值 |
 | WidthCells | 宽(格) | 整型 | 1~99 |
 | HeightCells | 高(格) | 整型 | 1~99 |
 | QualityCode | 品质 | 短文本 1 | 外键 → tbQuality |
 | CategoryName | 类型 | 短文本 20 | 外键 → tbCategory |
-| DropRate | 爆率 | 双精度 | **先验概率**，见第 8 节 |
 | ItemDesc | 描述 | 长文本 | 图鉴原文 |
 | IconSource | 图标原路径 | 短文本 255 | 追溯用 |
 | IsAnimated | 动态图 | 是/否 | 42 件为是 |
 | Notes | 备注 | 长文本 | 自由记录 |
 | UpdatedAt | 更新时间 | 日期/时间 | 默认 `Now()` |
 
-索引：`idxNameVariant`（名称+款式，唯一）、`idxAuctionId`（游戏ID，唯一）、`idxQuality`、`idxCategory`。
+常见索引：`idxNameVariant`（名称+款式，唯一）、`idxAuctionId`（游戏ID，唯一），以及品质、类型上的普通索引。宽高拆成两个整数是为了面积/形状计算；早期 `DropRate` 列已在迁移中移除，程序也不再读写它。
 
-### 为什么轮廓拆成两列
+其余表：
 
-程序要算面积、比对形状，`3x2` 文本没法直接算。物理上存两个整数，`qryCollection` 里拼回 `3x2` 给人看。
+- `tbQuality`：`QualityCode / ColorHex / ColorName / HueDeg / InGameHue / SortOrder`。
+- `tbCategory`：`CategoryName / IconFile / SortOrder`。
+- `tbSettings`：`SettingKey / SettingValue / Remark`，装箱规格、数据来源版本、纯展示性配置。
+- `tbBlindBox`：`ModeId / K / LogSigma / MedianBox / SampleCount / UpdatedAt`，§19。
+- `Probability1/2/3`、`ProbabilityInitial1/2/3`、`ProbabilityOriginal1/2`：§8、§20。
 
-### 字典表
-
-- `tbQuality`：C/B/A/S/Z + `ColorHex`（参考色）、`HueDeg`（色卡色相）、`InGameHue`（局内实测色相）、`ColorName`。
-- `tbCategory`：6 类型 + `IconFile`（如 `珠宝饰品.png`，图标在 `assets\types\`）。
-
-加新品质/类型要连程序里规则一起改，先跟我说。
+加新品质/类型要同时看程序里的色相、轮廓、类型规则。
 
 ---
 
 ## 5. 图片
 
-库里**不存图片本体，只存文件名**，图片在 `assets\images\`。这样库文件只有几 MB，Python 直接读图，备份轻。
-
-命名规则：导入器生成的是 `{AuctionId}_{名称}.png`，保证唯一。手工补录就按 `藏品名称.png` 放，冲突再加后缀。
-
-规格：正方形、256~512 px、PNG。图鉴给的原图 193 张 PNG + 162 张 WebP，导入器统一转成 RGBA PNG（动图取首帧）。
+库中只存文件名，图片本体在 `assets\images\`（当前 355 张 PNG）；`assets\types\` 放 6 张类型图标。导入器生成的藏品图为 RGBA PNG（动图取首帧），文件名 `{AuctionId}_{名称}.png` 保证唯一。程序运行只读这些文件，不回写图片。
 
 ---
 
 ## 6. 品质颜色 / 类型图标 / 局内识别规则
 
-程序要从截图里认出「这格什么品质、什么类型」，标准值都进库了。
+### 6.1 品质颜色（`tbQuality` 实际值）
 
-### 6.1 品质颜色
-
-| 品质 | 颜色 | 参考色 | 色卡色相 | 局内实测色相 |
+| 品质 | 颜色 | 参考色 `ColorHex` | 色卡色相 `HueDeg` | 局内实测 `InGameHue` |
 |---|---|---|---|---|
 | C | 绿 | #379C71 | 154° | **133°** |
 | B | 蓝 | #3578CE | 214° | **211°** |
@@ -176,123 +161,102 @@ python tools\import_auction.py
 | S | 金 | #E1AA37 | 41° | **40°** |
 | Z | 红 | #ED1E2A | 357° | **358°** |
 
-**程序只按色相判别，且必须用 `InGameHue` 列，不能用 `HueDeg`。** 理由：
+**程序用 `InGameHue`，不是色卡 `HueDeg`**：局内底色被压暗 30~50%，RGB 全变但色相基本不变；绿色偏差最大（154°→133°），用色卡值会漏判。实测识别按色相容差匹配（约 ±25°），灰格不参与品质约束；结算界面有白条/动效，**不要在结算动画期间取色**。现行实现见 `Core\TileAnalyzer.cs`、`Core\TypeRecognizer.cs`。
 
-- 局内格子底色被压暗 30~50%，RGB 全变，色相基本不变。
-- 但色卡和局内的色相也有差：绿 154°→133°（差 21°，最明显），蓝 214→211、紫 274→271、金 41→40、红 357→358。用色卡值判别绿色会漏。
-- 结算界面有流动白条、动态边框、整张动图，**绝对不要在结算界面取色**。
-
-识别流程：
-
-1. 取格子中心区域像素 → 转 HSV；
-2. 丢弃空格：`S < 25%` 或 `V < 15%`；
-3. 色相与上表比，差 ≤ 25° 命中；多个接近取最近；
-4. 一格多件叠放时按面积占比取主导色。
-
-### 6.2 局内格子状态（截图里看到的三种）
+### 6.2 局内格子状态
 
 | 画面 | 含义 | 程序怎么处理 |
 |---|---|---|
 | 实心彩色格 | 品质、轮廓都已知 | 取色定品质 + 取外框尺寸定轮廓 |
-| **实心灰格** | 品质未知 | 灰色 S≈0，不参与品质筛选 |
-| **白色虚线外框** | 轮廓未知 | 虚线是画上去的，不参与轮廓筛选 |
+| 实心灰格 | 品质未知 | 灰色 S≈0，不参与品质筛选 |
+| 白色虚线外框 | 轮廓未知 | 虚线是画上去的，量不到可靠尺寸，不参与轮廓筛选 |
 
-两种未知可以叠加（既灰又虚线）。**只有实线彩色外框的格子才能直接量出宽×高**；灰色无边框的格子也可能是「轮廓已知、品质未知」，量得出尺寸。
+两种未知可以叠加（既灰又虚线）。没有信息的维度就不进入该格的候选约束。
 
 ### 6.3 类型图标
 
-`tbCategory.IconFile` → `assets\types\<类型名>.png`。程序用模板匹配（多档缩放）找图标。图标是透明底 PNG，匹配前先合成到深色底。
+`tbCategory.IconFile` → `assets\types\<类型名>.png`。游戏格子里是白色剪影，程序按形状而非颜色识别（早期 Python 用 `cv2.matchShapes`，C# 侧对应 `TypeRecognizer`）。类型一旦参与筛选，估值候选会进一步缩小；识别出错时 `Valuation.FilterCandidates` 会逐级放宽，详见 §17.9。
 
 ### 6.4 游戏改版
 
-改版调色/换图标只改库：颜色改 `ColorHex`/`HueDeg`/`InGameHue`，图标替换 `assets\types\` 下 PNG。程序读库现算，不改代码。
+调色改 `tbQuality.ColorHex / HueDeg / InGameHue`；换类型图标替换 `assets\types\` 对应 PNG。若改的是品质档位数量或格子布局，则要同步改代码里的品质顺序、类型列表和箱规格。
 
 ---
 
 ## 7. 盲盒箱规格
 
-- 三种场次（大众/新贵/富豪）箱子都是 **12 列 × 10 行 = 120 格**。
-- 但**不是每局都填满**：用户实测遇到过只有 **96 格**的「穷盲盒」。所以格子数是个变量，估值时不能假设 120。
-- 结算界面会显示「盲盒价值」= 箱内所有藏品价值总和（例：4,944,100），与成交价独立（例：花费 3,237,000，收益 +1,707,100）。
+- 三种场次（大众 `common` / 新贵 `newrich` / 富豪 `rich`）箱子都是 **12 列 × 10 行 = 120 格**（`tbSettings`）。
+- **不是每局都填满**：`BoxMinCells=96`，实际也出现过更少的“穷盲盒”；程序设置里有 `MinCells`/`MaxCells`（默认 96/120），局内可以按判断再手填总格数。
+- 结算界面的「盲盒价值」= 箱内藏品价值之和，与成交价独立；盈亏 = 盲盒价值 − 获拍者花费。
 
-相关配置在 `tbSettings`：`BoxColumns=12`、`BoxRows=10`、`BoxCells=120`、`BoxMinCells=96`。
-
-> 这意味着估值本质是**组合问题**：已知部分格子 → 候选藏品集合收缩 → 估总量，而不是估单件。
+估值因此是组合问题：已知部分格子 → 候选藏品集合收缩 → 估整箱，而不是固定件数地逐件相加。
 
 ---
 
-## 8. 爆率：存什么、程序怎么用
+## 8. 概率：现行存法与用法（取代旧 §8）
 
-这一节最容易理解错。
+> **旧版 §8.1–§8.4 已经失效。** 它写的是“不存条件下概率，只存先验爆率 `DropRate`，由程序归一化”。那条路线在 v1.2.6–v1.2.9 已被替换：现在每种场次的 **7 种已知信息组合** 的概率都直接存进表里，程序不再读取或写回 `DropRate`。旧文保留在 git 历史里，这里重写为现行事实。
 
-### 8.1 不存「条件下概率」
+### 8.1 七种条件，每件藏品一行、七列
 
-现象：知道「2×3 / Z级 / 音像文件」后候选只剩 2 件（400 万、150 万），但不是 50/50。
-这不是某件藏品的固有数 —— 线索有 1/2/3 种、共 8 种组合，每种组合下同一件藏品的概率都不同。给每件存 8 个概率不可能，也录不完。
+一条线索来自三个维度：**轮廓**（宽×高）、**品质**（C/B/A/S/Z）、**类型**（6 类）。至少知道其中一种，共有 `2³−1 = 7` 种非空组合，正好对应 `Probability1/2/3` 的七个列：
 
-### 8.2 存「先验爆率」，条件概率交给程序
+| 列 | 已知哪些信息 | 类 = 同一组条件的藏品 |
+|---|---|---|
+| `KnownOutline` | 轮廓 | 同 `(宽, 高)` |
+| `KnownQuality` | 品质 | 同品质 |
+| `KnownType` | 类型 | 同类型 |
+| `KnownOutlineQuality` | 轮廓 + 品质 | 同 `(宽, 高, 品质)` |
+| `KnownOutlineType` | 轮廓 + 类型 | 同 `(宽, 高, 类型)` |
+| `KnownQualityType` | 品质 + 类型 | 同 `(品质, 类型)` |
+| `KnownAll` | 轮廓 + 品质 + 类型 | 同 `(宽, 高, 品质, 类型)` |
 
-`DropRate` = 这件藏品在所有盲盒中出现的概率（绝对口径，全库之和 ≈ 1）。
-程序拿到线索后归一化：
+- `Probability1` = 大众场 `common`，`Probability2` = 新贵场 `newrich`，`Probability3` = 富豪场 `rich`。三张表各 355 行，外键与展示列为 `AuctionId / CollectionID / ItemName`，其余就是上表七列（均为 DOUBLE）。
+- **归一化粒度是“类”不是整列**：同类藏品的某一列条件概率之和为 1；整列之和等于类数（实测约 `9 / 5 / 6 / 37 / 40 / 27 / 110`）。
+- **“什么都不知道”不存**：没有条件就没有条件分布，估值时退回价值权重本身；程序里对应 `ConditionTable.IndexFor → -1`、`Ratios → null`。
+- 初始先验、场次差异、学习和重置的细节在 §20、§21；本节只讲现行概念与读取口径。
 
-```
-候选集 S = {满足已知线索的藏品}
-P(i | S) = DropRate_i / Σ(j∈S) DropRate_j
-估值     = Σ(i∈S) P(i|S) × ItemValue_i
-```
+### 8.2 程序怎么用这七列估值
 
-例：候选 2 件，价值 400 万 / 150 万，爆率填 `0.7` / `0.3`
+1. **先筛候选**：`Valuation.FilterCandidates` 用已知品质/类型/尺寸过滤；若三重条件导致空集，按尺寸→类型→都放宽回退，避免识别错一条线索估值归零。
+2. **单格权重**：`Database.LoadItems` 不再提供 `DropRate`（对象里恒为 0），所以走价值权重分支 `ValueWeights(c) = 1/(c.ItemValue+1)^0.75`（归一化）。
+3. **条件概率修正**：`ConditionTable.Ratios(candidates, mode, condition)` 取该类对应列的存储值，均值归一到 1 得到相对修正；与 `ValueWeights` 相乘后再归一。表在该类仍是均分时 `Ratios=null`，结果和纯价值权重一样（不会凭“均分”假装修正）；表被学习或按场次先验灌过后才开始改变分布。
+4. **单格期望**：`Estimate.Expected = Σ p_i × ItemValue_i`；候选唯一或图案已认出具体件时直接取该件数据库基准价。**v1.3.1 起单格不再乘场次系数**，所以恒有 `期望 ≤ 候选最高价`。
+5. **整箱层**：在 `AuctionPage.UpdateExpected` 里把已识别件的基准价与未识别部分按覆盖率、场次因子融合，并叠加玩家手填/蒙特卡洛/表格推断，见 §19、§22、§23。场次校准只乘在整箱层未识别部分。
 
-- 正确：`0.7×400 + 0.3×150 = 325 万`
-- 平分：`0.5×400 + 0.5×150 = 275 万`（差 50 万，就是容易犯的错）
+一句话：**七列条件概率存的是类内相对可能性；估值时先验价值权重、条件表相对比例和已知具体件逐层配合。**
 
-只知道「Z级」时候选变成几十件，同一个公式自动重算 —— 这就是「知道 1/2/3 种信息都能估」的原理。
+### 8.3 初始先验、学习与重置
 
-### 8.3 口径必须统一
+- **初始值**：`tools/seed_quality_prior.py` 生成 `Probability1/2/3` 的初始分布并同步保存到 `ProbabilityInitial1/2/3`。含品质的 4 列类内同品质，保持均分；不含品质的 3 列（轮廓、类型、轮廓+类型）按场次×类内品质构成分配，样本不足时用全局场次品质分布平滑回退（§21）。
+- **学习**：结算后 `AuctionPage.LearnConditionTable` 与历史导入 `ImportPipeline.Run` 收集可信的 `(mode, AuctionId, condition)` 命中，交给 `ConditionTable.Apply`。它先按类归一，再把当前类分布与其他场次同类件迁移混合（`MigrationWeight=0.7`），做自适应先验权重 `W=clamp(0.5×类池大小, 6, 24)` 的 Dirichlet 更新：`p = (p0×W + 命中次数) / (W + 观测数)`，最后类内归一写回（§20.6）。
+- **实际库状态**：仓库内 `ZZZGG.accdb` 的 `Probability1/2/3` 在部分列已经偏离 `ProbabilityInitial1/2/3`（学习后的正常现象）；`ProbabilityInitial*` 保持初始快照，不随学习变化。
+- **重置**：设置页「将概率重置为初始值」会把 JSON 质量先验 `data\probability.json` 重置，同时用 `ConditionTable.ResetToInitial` 把 `ProbabilityInitial1/2/3` 写回 `Probability1/2/3` 并刷新内存（需要 64 位 ACE 驱动；缺驱动时界面会明确提示数据库部分未还原，§24）。
 
-所有藏品用同一把尺子：**占全库的比重**。检验：全库 `DropRate` 相加 ≈ 1。
+### 8.4 旧字段 / 旧脚本的处置
 
-**不要填「组内条件概率」。** 反例：A 组填 0.9/0.1，Z 组填 0.7/0.3。只知轮廓时跨组比较，Z 级那件被当成 0.3 的相对权重，但它本来稀有得多，真实权重可能只有 0.03 —— 整体估值会系统性偏高。
-
-### 8.4 单位与录入
-
-- 单位（`0.7` 还是 `70` 表示 70%）写在 `tbSettings.DropRateUnit`，程序照它换算。**目前是「待定」，等你确认。**
-- 程序算出来之前，`DropRate` 一律留空，不要手填。
-- `python tools\read_db.py` 会打印全库爆率总和，检查口径有没有跑偏。
+- `tbCollection.DropRate`：已删除；老文档、老代码里的“爆率留空/回写 DropRate”都不再适用。估值里 `Item.DropRate` 只是兼容字段，`Database.LoadItems` 固定赋 0。
+- `tbSettings.DropRateUnit`：仍留在配置表里但只是历史残留，现行概率不读它。
+- `tools\create_db.ps1`、`tools\read_db.py` 是按早期 Schema 3.0 写的，仍提到 `DropRate`、`qryCollection`、没有建 `tbBlindBox`/`Probability*`；**不要拿它们检查或重建现行库**。现行初始先验用 `tools\seed_quality_prior.py`，盲盒参数用 `tools\make_blindbox_table.py` / `update_blindbox.py`。
+- `legacy\python\` 是旧版原型，仍按旧的 DropRate/均匀逻辑，不代表交付行为。
 
 ---
 
-## 9. 做一个能看图的录入窗体（推荐）
+## 9. 用 Access 手工维护（可选）
 
-1. **创建 → 窗体向导**，表选 `tbCollection`，全部字段 → 布局「纵栏式」→ 标题「藏品录入」。
-2. 设计视图里：把「图片文件」文本框拉窄，右边留空位。
-3. **控件 → 图像**，画 3cm × 3cm 方框，控件名改 `imgPreview`，控件来源留空。
-4. 窗体标题右键 → 属性 → 事件 → 成为当前 → `...`，粘贴：
+交付程序只依赖 Access Runtime。想手工修正藏品时可以用 Access 打开 `ZZZGG.accdb`（无宏代码；早期笔记里的 VBA 预览窗体不在仓库里，也不是必需）：
 
-```vba
-Private Sub Form_Current()
-    Dim p As String
-    p = CurrentProject.Path & "\assets\images\" & Nz(Me.ImageFile, "")
-    If Len(Me.ImageFile & "") > 0 And Dir(p) <> "" Then
-        Me.imgPreview.Picture = p
-    Else
-        Me.imgPreview.Picture = ""
-    End If
-End Sub
-```
-
-> 提示「VBA 代码已被禁用」→ 点黄条「启用内容」；仍不行：文件 → 选项 → 信任中心 → 启用所有宏（仅本机自用可接受）。
+1. 改数据前先关掉正在跑的 ZZZGG 并备份 accdb，避免锁冲突。
+2. `tbCollection` 中 `ImageFile` 只写文件名，实际图片放 `assets\images\`。
+3. 批量粘贴时不要覆盖 `CollectionID`、`AuctionId`、`UpdatedAt` 等系统列；概率表不通过手工粘贴维护。
 
 ---
 
 ## 10. 批量录入
 
-1. Excel 排好列：`名称 | 款式 | 图片文件 | 价值 | 宽 | 高 | 品质 | 类型 | 爆率 | 备注`
-2. 复制数据区。
-3. Access 打开 `tbCollection`，光标点到**第一个空行的第一列**，`Ctrl+V`。
-4. 别把 `ID`、`游戏ID`、`更新时间` 粘进去。
-
-几百条以上用 外部数据 → Excel → 导入。但 355 件已经导好了，正常不需要手工录。
+1. Excel 排好列：`名称 | 款式 | 图片文件 | 价值 | 宽 | 高 | 品质 | 类型 | 备注`（现行没有 `爆率` 列）。
+2. 复制数据区到 `tbCollection` 第一个空行，跳过自动编号与更新时间；同名不同款必须填「款式」。
+3. 355 件已由图鉴导入器维护，正常只需要更新图鉴后重跑 `tools\import_auction.py`，不需要手工录。
 
 ---
 
@@ -300,129 +264,52 @@ End Sub
 
 | 事项 | 做法 |
 |---|---|
-| 图鉴更新 | 重新 `python tools\import_auction.py`（幂等，按 AuctionId 覆盖） |
-| 备份 | 关闭 Access，复制 `.accdb`（OneDrive 也有版本历史） |
-| 文件变大变慢 | 文件 → 信息 → 压缩和修复数据库 |
-| 误删恢复 | OneDrive 网页版 → 文件 → 版本历史 |
-| 重建结构 | `pwsh -File build\create_db.ps1 -Force` 然后重跑 import（**会清空数据**） |
-
-**库文件别长期放在 OneDrive 实时同步目录**：Access 用 `.laccdb` 锁文件，同步冲突可能损坏库。建议整个 `ZZZGG` 移到 `D:\ZZZGG\` 这类非同步位置。
+| 图鉴更新 | 重跑 `python tools\import_auction.py`（幂等，按 AuctionId 覆盖） |
+| 备份 | 关闭 Access/ZZZGG，复制 `ZZZGG.accdb`；脚本备份统一命名 `ZZZGG_backup_YYYYMMDD_HHmmss.accdb`，不改扩展名 |
+| 条件概率初始化/重置初始快照 | `python tools\seed_quality_prior.py` 写先验并同步 `ProbabilityInitial1/2/3`；玩家学习后可在设置页「将概率重置为初始值」从 Initial 还原 |
+| 整箱模型重拟合 | `python tools\blindbox_refit.py` 计算、`python tools\update_blindbox.py` 写回 `tbBlindBox`；详见 §19.7 |
+| 文件变大变慢 | Access 里「压缩和修复数据库」或脚本前先备份 |
+| 库文件位置 | 不要长期放在 OneDrive 等实时同步目录（`.laccdb` 锁文件可能与同步冲突）；当前项目已放在非同步的本地目录 |
+| 重建空库 | **不要用 `tools\create_db.ps1 -Force` 动现行库**：它只反映早期 Schema 3.0，不含后来新增的 `tbBlindBox` 与 `Probability*`，且带已废弃的 `DropRate`/`qryCollection`。当前稳妥做法是备份后从仓库的 `ZZZGG.accdb` 恢复，再按需重跑导入/先验脚本 |
 
 ---
 
-## 12. 程序怎么读
+## 12. 程序怎么读写 Access（现行 C#）
 
-```python
-import pyodbc
-conn = pyodbc.connect(
-    r"Driver={Microsoft Access Driver (*.mdb, *.accdb)};"
-    r"DBQ=D:\...\ZZZGG\ZZZGG.accdb;"
-)
-for name, value, size in conn.execute(
-    "SELECT ItemName, ItemValue, OutlineSize FROM qryCollection"
-):
-    print(name, value, size)
-```
-
-**Python 必须 64 位**，与 64 位 ACE 驱动匹配。回写爆率：
-
-```python
-conn.execute(
-    "UPDATE tbCollection SET DropRate = ?, UpdatedAt = Now() WHERE CollectionID = ?",
-    rate, cid,
-)
-conn.commit()
-```
-
-批量回写前先关掉 Access 窗口，否则锁冲突。
-
-体检：
-
-```
-python tools\read_db.py
-```
-
-会打印箱规格、品质字典（含局内色相）、品质/类型分布、动态图数量、价值范围，并检查缺图、缺价值、轮廓异常、品质非法、类型图标缺失。
+- 交付程序用 `System.Data.OleDb` + ACE OLEDB 提供程序 `Microsoft.ACE.OLEDB.12.0`（`Core\Database.cs`），必须 64 位。所有连接经 `Database.OpenRead / OpenWrite`，失败归为 `FileMissing / DriverMissing / LoadFailed` 并抛 `DatabaseUnavailableException`。缺驱动时首页横幅、图鉴/局内整页提示、导入弹窗、设置重置都会给出说明（§24）。
+- **读取**：`Database.LoadItems` 读 `tbCollection`（按品质、价值排序），末尾 `ConditionTable.Attach` 读 `Probability1/2/3` 并按类归一后挂到每件藏品的 `ConditionProbabilities`；`LoadQualityHues` 读 `tbQuality.InGameHue`；`LoadBlindBoxModels` 读 `tbBlindBox`（读不到则退回内置兜底）。
+- **写入**：只在学习/重置时写 `Probability1/2/3`（`ConditionTable.Apply`、`ResetToInitial`，带事务）。`tbBlindBox` 不写，由拟合脚本更新。程序不写 `tbCollection`。
+- Python 工具用 ODBC `Driver={Microsoft Access Driver (*.mdb, *.accdb)}` + `pyodbc`，同样要求 64 位 Python/驱动。调试可用环境变量 `DUKE_DB` 指定库、`DUKE_ACE_PROVIDER` 模拟缺驱动（§17.6、§24）。
 
 ---
 
 ## 13. 常见坑
 
-- **名称重复**：唯一索引是 `(名称, 款式)` 复合的。同名必须填款式，否则拒绝。
-- **下拉选不到**：数据来自字典表，先确认 `tbQuality` / `tbCategory` 有那行。
-- **图片不显示**：`ImageFile` 里是不是混进了路径？文件是否真在 `assets\images\`？
-- **`.laccdb` 文件**：正常的锁文件，关掉 Access 自动消失。
-- **轮廓不是矩形**：当前只支持 `宽×高`。若真有 L 形，要加「形状矩阵」字段。
-- **枚举里出现 `×` 符号**：`size` 用的是 U+00D7（乘号），不是字母 x。拆列时按它切。
+- **名称重复**：唯一索引是 `(ItemName, VariantLabel)`，同名不同款必须填款式；同一 ID 不要重复导入。
+- **图片不显示**：`ImageFile` 不能带路径；图片必须在 `assets\images\`。
+- **`.laccdb`**：Access 打开时的正常锁文件，关闭后消失；写库失败先检查是否有别的程序独占。
+- **轮廓不是矩形**：当前只支持 `宽×高` 矩形；宽高来自图鉴的 `size` 列要交换成宽×高。
+- **像 `3x2` 还是 `3×2`**：图鉴源数据用 U+00D7 乘号，程序内部用整数宽高，不靠字符串比较。
+- **缺驱动**：报“provider is not registered on the local machine”时请装 64 位 Microsoft Access Runtime；从微软官网下载到 `OfficeSetup.exe` 是正常的 AccessRuntimeRetail 引导器，不是误下整套 Office，详见 README「缺少 Access 驱动怎么办」。
+- **别信旧文档里的爆率**：`DropRate` 已不在当前表里；要验证概率请查 `Probability1/2/3` 与 `ProbabilityInitial1/2/3`（§8、§20）。
 
 ---
 
-## 14. 程序主体：截图 → 估值
+## 14. 早期 Python 原型（`legacy\python\`，仅历史参考）
 
-### 14.1 跑起来
+> 本节对应最初的算法实验台，**不参与发布，也未跟进现行估值/概率模型**。它用 `DropRate` 先验或均匀分布逐块求和，没有 `tbBlindBox`、`ValueModel`、七列条件概率、`MaskedMatcher` 这些后来的机制。保留命令与源码只为看懂演进来历。
 
-```
-pip install opencv-python-headless pyodbc
-pip install PySide6-Essentials        # 只用实时悬浮窗才需要
-
-python main.py tests\shot_auction.png   # 单张截图，出表格
-python live.py                          # 实时悬浮窗，边玩边刷新
-python live.py --console                # 实时，但只在控制台输出
-```
-
-`main.py` 输出一张表：每块的位置、轮廓、品质、候选数、期望价值、价值区间、备注；末尾给整箱期望、保守估值、建议最高出价。
-
-### 14.2 识别流程（`app\vision\`）
-
-1. **网格定位**：饱和度连通域 → 用最窄块定格宽 → 列/行坐标聚类 → 拟合格距与原点。截图有非等比缩放，横纵格距分开存（样本图 96.20 × 96.81）。
-2. **逐块品质**：品质底色取中心 45% 区域的圆均值色相，与 `tbQuality.InGameHue` 比对，容差 ±25°。**不能用色卡色相**：局内渲染会把亮度压暗 30~50%，绿色偏差可达 21°。
-3. **灰色格**：`S<0.10 且 V∈(0.30,0.70)`（实测灰块 V≈0.47，板面底色 V≈0.086）。灰格 = 品质未揭示。
-4. **虚线框**：沿四条边统计「暗段（低于 0.8×均值）」——虚线边暗段 ≥3 段且占比 ≥0.18，实线边 0~1 段。至少 2 边命中，或单边占比 ≥0.40 判虚线。虚线框 = 轮廓未揭示，估值时**不加尺寸约束**。
-5. **占格数**：连通域宽高 ÷ 格距。
-
-### 14.3 估值口径（`app\valuation.py`）
-
-- 候选集 S = 满足已知维度的藏品（品质 / 轮廓 / 类型）。
-- 概率：`P(i|S) = DropRate_i / Σ DropRate_j`（先验绝对爆率，候选内重新归一化）。
-- 期望：`Σ P(i|S) × ItemValue_i`。
-- 爆率尚未录入时（全库为 0）退化为候选内均匀分布，结果会显式标注「爆率未录」。
-- 整箱期望 = 板面上各件期望之和（假设各件线索独立，属近似）。
-
-### 14.4 报价建议
-
-- `期望`：长期不赚不亏的出价。
-- `保守估值`：按概率累积 30% 分位的价值。
-- `建议最高出价 = 期望 × 0.8`（`--safety` 可调）。
-
-### 14.5 校准结果
-
-用 `tests\shot_auction.png`（12×10 板面、21 块）实测：识别 21 块全中，虚线框 3 个（与截图一致）；整箱期望 5,910,519，保守 3,514,050，建议上限 4,728,415——游戏界面给的参考估值是 2,637,300 ~ 11,489,100，落在区间内。
-
-### 14.6 已知限制
-
-- 爆率未录入，目前是均匀分布，候选多的块（如 2×2 灰色块 69 件）区间会非常宽。
-- 「一个盲盒装几件」还没确认，程序按板面实际识别的块数逐件求和。
-- 类型（战术装备 / 工业物资 …）暂未识别，只用了品质与轮廓。
-- 只支持局内拍卖界面；结算界面（BID LOST / 成交）只用于核对，不参与估值。
-- 独占全屏（exclusive fullscreen）下系统截不到画面，会得到黑图；把游戏改成「窗口」或「无边框窗口」即可，程序是按整屏找板面的，不要求游戏在固定位置。
-
-### 14.7 实时悬浮窗（`live.py`）
-
-- 窗口置顶、可拖动缩放，约每 0.7 秒抓一次整屏；识别结果不变就不重绘，避免闪烁。
-- 「拍卖界面」判定：能拟合出 12×10 网格、板宽占画面 30%~75%、识别到 ≥8 块；不满足就显示「等待拍卖界面」，不会乱报。
-- 界面内容：整箱期望价值（大数字）、保守估值、建议上限、每块明细（`c列 r行 轮廓 品质 期望 备注`）。
-- 一轮耗时约 0.15 秒（3200×2000 屏：抓屏 0.1 秒 + 识别 0.08 秒），采样间隔够用。
-- `F5` 重读数据库；改完爆率后重启窗口即可生效。
-- 实时版只做「看到什么就报什么」，不做竞拍出价模拟——出价还是你自己按上限手动输入。
+早期流程：`main.py` 对单张截图识别并输出表，`live.py` 抓屏悬浮窗，`app\vision\` 做网格/分块/品质/虚线检测，`app\valuation.py` 按候选归一化估值，`app\db.py` 用 pyodbc 读库。当时的结论（如“爆率未录入时均匀分布”）只描述那个版本，现行行为以 §8、§17–§24 为准。
 
 ---
 
-## 15. 下一步
+## 15. 当前局限与后续方向
 
-1. 录入爆率（`tools\read_db.py` 会校验全库之和是否≈1）——目前估值走均匀分布，候选多的块区间偏宽。
-2. 确认「一个盲盒装几件藏品」——若确定是固定件数，可以加「格子容量约束」把互相排斥的候选组合排除掉，估值会再收紧一截。
-3. 确认线索是否还有「类型 / 场次」等维度，需要的话在 `Observation` 里加字段（类型可用 6 个图标做模板匹配）。
-4. 多截几张不同场次的图做回归测试，确保网格定位在不同分辨率、不同 UI 缩放下都稳。
+1. **整箱件数不固定**：现在按已识别件 + 未识别区域的统计模型估算，没有硬性的“每箱固定件数”约束。
+2. **近色/小图案识别**：`MaskedMatcher` 已大幅降低空名块，但 1×1 武备/布摆件的近色变体仍是难点（§16.3.1、§22.5）。
+3. **“上限”不是建议出价**：上限是箱值的 P90 分位，按它出价可能亏损；后续可考虑把上限拆成可信度折扣或明确标注（§22.5）。
+4. **Access 运行时依赖**：尚未迁移 SQLite；目前以 README 安装说明 + 缺驱动友好提示/重试处理（§24）。
+5. **图鉴/手填数据与模型融合**：权重、覆盖率、蒙特卡洛与手填融合详见 §19.8–§19.10；模型仍依赖历史样本质量。
 
 ---
 
@@ -439,28 +326,29 @@ src\publish\ZZZGG.exe     ← 单文件，x64，双击运行
 - 运行时依赖系统已装的 **.NET 9 运行时** 与 **Windows App Runtime 1.7**（Win11 一般都有；没有的话装一次即可，exe 本身不内置）。
 - 读库还依赖 **64 位 Microsoft Access Runtime** 提供的 `Microsoft.ACE.OLEDB.12.0`（见 README「缺少 Access 驱动怎么办」）。`Core\Database.OpenRead/OpenWrite` 把底层异常归为 `FileMissing / DriverMissing / LoadFailed` 三类并抛 `DatabaseUnavailableException`；界面用 `Services\DatabaseNotice` 统一出四语言提示。缺驱动时首页显示横幅并停用抓屏、图鉴和局内页显示整页提示（可重试、打开官方下载页、返回首页），导入弹窗说明原因，不再静默或闪退。调试时设 `DUKE_ACE_PROVIDER=Microsoft.ACE.OLEDB.99.0` 可在已装驱动的机器上模拟缺驱动。
 - 启动约 0.8 秒，内存约 110 MB（OpenCV 原生库占大头）。
-- 若想彻底零依赖，把 `ZZZGG.csproj` 里 `WindowsAppSDKSelfContained` 改 `true` 再发布，体积会更大。
+- 若想去掉对系统已装 Windows App Runtime 的依赖，可把 `ZZZGG.csproj` 里 `WindowsAppSDKSelfContained` 改 `true` 再发布，体积会更大；这不会去掉 .NET 与 64 位 Access Runtime 的依赖。
 
 ### 16.2 怎么用
 
-1. 双击 `ZZZGG.exe`，窗口自动置顶。
+1. 双击 `ZZZGG.exe`。窗口置顶默认关闭，需要的话在设置页打开「窗口置顶」。
 2. 打开游戏「赌神」，进入拍卖界面（**窗口模式或无边框窗口**，独占全屏抓不到）。
 3. 窗口里自动出现：整箱期望、保守估值、建议上限、每块明细。
 4. 画面不变不重绘；线索揭示后数值自动更新。
 
-### 16.3 识别逻辑（C# 与 Python 逐行对应）
+### 16.3 核心模块（早期与 Python 对照，现已分叉演进）
 
-| 文件 | 对应 Python | 作用 |
+| 文件 | 早期对应 | 作用 |
 |---|---|---|
 | `Core\BoardLocator.cs` | `app\vision\board.py` | 定位 12×10 网格（相位一致性拟合格距，不依赖分辨率） |
-| `Core\TileAnalyzer.cs` | `app\vision\tiles.py` | 逐块识别：色彩→品质、灰块→品质未知、虚线框→轮廓未知 |
-| `Core\Valuation.cs` | `app\valuation.py` | 候选筛选 + 爆率归一化 + 期望/保守/上限 |
-| `Core\Database.cs` | `app\db.py` | 读 Access（ACE 驱动，只读） |
-| `Core\ScreenCapture.cs` | `app\live.py` 的抓屏 | BitBlt 抓主屏 |
-| `Core\Scanner.cs` | `app\live.py` 的 `read_board` | 串起来 + 界面判定 + 指纹去重 |
-| `Core\MaskedMatcher.cs` | —（C# 新增） | 结算页逐块认藏品：图标 alpha 掩码多尺度匹配 + 融合打分 |
+| `Core\TileAnalyzer.cs`、`Core\TypeRecognizer.cs` | `app\vision\tiles.py` | 逐块识别：色相→品质、灰块→品质未知、虚线框→轮廓未知、剪影→类型 |
+| `Core\Valuation.cs` | `app\valuation.py` | 候选筛选 + 价值权重 + 七列条件概率修正 + 单格期望；现在不含场次系数 |
+| `Core\ConditionTable.cs` | —（C# 新增） | 读/写 `Probability1/2/3`：按类归一、Dirichlet 学习、从 `ProbabilityInitial*` 重置 |
+| `Core\Database.cs` | `app\db.py` | Access 连接入口、读藏品/色相/盲盒模型、错误分类；**程序仍会写条件概率表** |
+| `Core\BlindBoxModel.cs`、`Core\ValueModel.cs` | —（C# 新增） | `tbBlindBox` 参数与整箱分位；品质有效单价模型与场次因子（§19、§22） |
+| `Core\ScreenCapture.cs`、`Core\GameCapture.cs` | `app\live.py` 的抓屏 | 抓取游戏窗口/主屏画面 |
+| `Core\Scanner.cs`、`Core\MaskedMatcher.cs`、`Core\ValuationReader.cs` | `app\live.py` 的 `read_board` | 串起识别与界面判定、结算页掩码匹配、参考估值/结算数字 OCR |
 
-回归验证（`tests\cstest`）：用 `tests\shot_auction.png` 跑，结果与 Python 完全一致——21 块、期望 5,910,519、保守 3,514,050、上限 4,728,415。
+早期回归（本地 `tests\cstest`，不入库）曾用 `tests\shot_auction.png` 对齐 Python 的 21 块结果；现在的识别、条件概率和整箱模型已经超出那版原型，回归以 `tools\RecogEval` 和 §24 的界面实测为准。
 
 ### 16.3.1 结算页的藏品识别（`MaskedMatcher`，v1.2.0）
 
@@ -506,7 +394,14 @@ dotnet run -- "..\shot_auction.png"
 
 ### 16.4 构建
 
-必须用 **Visual Studio 自带的 MSBuild**（.NET SDK 的 MSBuild 缺 PRI 任务，`dotnet build` 会报 MSB4062）：
+一键发布/打包（推荐）：
+
+```powershell
+.\build\publish.ps1                      # 发布单文件到 src\publish\
+.\build\release.ps1 -Version 1.3.3       # 生成 build\release\ZZZGG-1.3.3.zip
+```
+
+手工编译/发布必须用 **Visual Studio 自带的 MSBuild**（.NET SDK 的 MSBuild 缺 PRI 任务，`dotnet build` 可能报 MSB4062）。示例路径按本机 VS 18 Community，其它版本改对应路径：
 
 ```powershell
 cd src
@@ -527,26 +422,26 @@ $env:DUKE_IMAGE = "D:\...\tests\shot_auction.png"
 .\publish\ZZZGG.exe
 ```
 
-设了 `DUKE_IMAGE` 就不抓屏，改成反复识别这张图——用来验证界面渲染、调参数，不用真开游戏。
+设了 `DUKE_IMAGE` 就不抓屏，改成反复识别这张图——用来验证界面渲染、调参数，不用真开游戏。完整调试开关表见 §17.6。
 
-### 16.6 还要加的
+### 16.6 早期待办的去向
 
-- 爆率录入后的「按爆率加权」显示（代码已支持，`Uniform=false` 时状态栏会变）。
-- 类型识别（6 个类型图标在 `assets\types\`，可做模板匹配）。
-- 本局投入、剩余出价次数、提前竞拍提示等玩法信息。
+- 「按爆率加权」：旧的 `DropRate` 方案已废弃；现行是按场次存七种条件概率并学习，见 §8、§20、§21。
+- 「类型识别」：已实现（`TypeRecognizer` 轮廓形状匹配），见 §17.9。
+- 本局投入、剩余出价次数、提前竞拍提示等玩法信息：仍不在程序范围内。
 
 ## 17. 界面版：主界面 / 图鉴 / 局内 / 设置
 
 ### 17.1 四个页面
 
-| 页面 | 打开方式 | 窗口尺寸 | 内容 |
-| --- | --- | --- | --- |
-| 主界面 | 启动默认 | 920×720 | 标题、得拍率、累计净收益、最佳单局、三张场次卡（入场费 / 推荐本金 / 匹配）、底部图鉴 |
-| 图鉴 | 主界面底部「图鉴」 | 1240×820 | 左：轮廓 / 稀有度 / 类型三级筛选；右：藏品卡片（图标、类型、轮廓、品质、价值）+ 底部「所有藏品平均价值」 |
-| 局内 | 点场次卡的「匹配」 | 1010×790 | 左：整箱期望 + 保守 / 上限 + 识别明细；右：稀有度与类型的统计表 |
-| 设置 | 右上角「!」 | 760×800 | 语言、强调色、背景色、重置概率、备注、作者、声明 |
+| 页面 | 打开方式 | 内容 |
+| --- | --- | --- |
+| 主界面 | 启动默认 | 标题、上一局盈亏 / 藏品价值 / 估值盈亏比例、三张场次卡（入场费 / 推荐本金 / 匹配）、底部图鉴、导入、当前场次；数据库异常时顶部显示提示横幅 |
+| 图鉴 | 主界面底部「图鉴」 | 左：轮廓 / 稀有度 / 类型三级多选筛选；右：藏品卡片（图标、类型、轮廓、品质、价值）+ 底部筛选结果的平均价值与件数；数据库异常时整页安装/排查提示 |
+| 局内 | 点任意场次卡的「匹配」 | 左：整箱期望 + 保守 / 上限 + 参考估值 + 识别明细；右：稀有度与类型的统计表、手填输入与导出；缺驱动时整页提示 |
+| 设置 | 右上角「!」 | 语言、窗口置顶、强调色 / 背景色、重置概率、重置盈亏比例计数、学习进度、画面捕获状态、备注 / 作者 / 声明、版本号 |
 
-窗口始终置顶、可拖动缩放。返回键在局内页左上角，回到主界面。
+四个页面共用同一个窗口常量 `MainWindow.WindowWidth/Height = 1010×790`（可拖动缩放、不可最大化）。「窗口置顶」默认关闭，可在设置页开启。返回键在左上角；离开局内页或局内关窗会确认。
 
 > 竞拍限购、拍卖任务、角色头像、时装配饰这些游戏内功能没有复刻 —— 对算价没用。
 
@@ -571,7 +466,7 @@ $env:DUKE_IMAGE = "D:\...\tests\shot_auction.png"
 }
 ```
 
-三个区：`ui`（界面文案）、`settings`（设置页）、`text`（备注 / 作者 / 声明）。加新语言只要再放一个 `xx-XX.json`，并把语言代码加进 `Services\I18n.cs` 的 `Available` 与 `Names`。
+三个区：`ui`（界面文案，含数据库异常提示与按钮）、`settings`（设置页）、`text`（备注 / 作者 / 声明）。加新语言只要再放一个 `xx-XX.json`，并把语言代码加进 `Services\I18n.cs` 的 `Available` 与 `Names`。
 
 > 早期版本用的是 `.ini`，但 OneDrive 同步会排除 ini 文件（用户为了挡 `desktop.ini`），语言包传不过去，所以统一改成了 JSON。
 
@@ -586,17 +481,19 @@ $env:DUKE_IMAGE = "D:\...\tests\shot_auction.png"
 
 两个方向都会实时刷新色板并写进 `settings.json`，背景色改完连标题栏一起变。输入的 HEX 不合法（长度不对、含非十六进制字符）时直接忽略，不会打断已有配色。
 
-### 17.4 数据文件（都在 `ZZZGG\data\`）
+### 17.4 数据文件（运行时生成在 `data\`）
 
 | 文件 | 内容 |
 | --- | --- |
-| `settings.json` | 语言、强调色、背景色 |
-| `stats.json` | 当前场次、对局数、得拍数、累计净收益、最佳单局 |
-| `probability.json` | 三场次 × 五品质的期望件数（初始先验 + 游玩修正） |
+| `settings.json` | 语言、强调色、背景色、是否置顶（默认否）、全局最少/最多格数（默认 96/120） |
+| `stats.json` | 当前场次；上一局盈亏/箱值/三档估值/场次；按三档估值出价的胜率计数；`Rounds` 逐局各品质件数与实际价值观测（最多 500 条，供 `ValueModel` 反解有效单价） |
+| `probability.json` | 三场次 × 五品质的期望件数、Samples、平均占格 Cells（早期先验 + 结算学习），设置页「学习进度」读它；也供 `ProbabilityStore.EstimateTotal` 等旧调用 |
+| `calibration.json` | `ValueModel` 的场次因子（`version: 2`，当前默认 common 0.883 / newrich 1.427 / rich 1.222）；旧版本文件会被忽略；`ImportPipeline` 在无 `tbBlindBox` 时才可能写它 |
+| `history\`、`exports\` | 对局归档与手动导出（本地数据，按需生成） |
 
-三个都是 JSON，程序自己读写，玩家不用管。
+这些都是本机运行数据，程序自己读写，玩家不用管；发布包不附带。**真正影响单格条件分布的七列概率在 `ZZZGG.accdb` 的 `Probability1/2/3`，不是 `probability.json`。**
 
-`probability.json` 初始值：新贵场按全库品质分布（C 1.9 / B 3.2 / A 6.0 / S 7.2 / Z 2.8，约 21 件），大众场没有 Z（硬规则，学习时也会压回 0），富豪场向高档倾斜但 C（绿）仍可能出现。每次从结算界面学到一局，就按 `count = count*(1-w) + 观测*w` 修正（`w = max(0.15, 1/(样本数+2))`），样本越多越信任观测。设置页的「重置概率」会全部推回初始值。
+`probability.json` 的初始值按各场次品质权重 × 21 件生成：大众场 C 2.18 / B 3.68 / A 6.89 / S 8.25 / Z 0（大众不出 Z 是硬规则，学习后也会压回 0）；新贵场接近全库分布（C 1.89 / B 3.19 / A 5.99 / S 7.16 / Z 2.77）；富豪场向高档倾斜但 C 仍可能出（C 0.63 / B 2.94 / A 6.09 / S 7.98 / Z 3.36）。结算学习按指数滑动平均 `count = count*(1-w) + 观测*w`，`w = max(0.15, 1/(Samples+2))`。设置页的「重置概率」会重置它**并**把数据库条件概率表还原到 `ProbabilityInitial1/2/3`（§8.3、§20.6）。
 
 ### 17.5 发布
 
@@ -604,7 +501,7 @@ $env:DUKE_IMAGE = "D:\...\tests\shot_auction.png"
 .\build\publish.ps1
 ```
 
-一条命令：关掉旧进程 → 发布单文件 → 把 `languages` 拷到 exe 旁边。产物 `src\publish\ZZZGG.exe`（约 124 MB，体积主要是 `opencv_world4100.dll`）。
+一条命令：关掉旧进程 → 发布单文件 → 把 `languages` 拷到 exe 旁边。产物 `src\publish\ZZZGG.exe`（约 124 MB，体积主要是 `opencv_world4100.dll`）。打包分发版用 `.\build\release.ps1 -Version 1.3.3`，生成 `build\release\ZZZGG-1.3.3.zip`（含 exe、languages、assets、accdb、README、LICENSE）。
 
 > 注意：单文件打包会把 `publish` 目录里已有的 exe 一起吃进去，所以脚本每次先清空 `publish`。
 
@@ -615,6 +512,10 @@ $env:DUKE_IMAGE = "D:\...\tests\shot_auction.png"
 | `DUKE_IMAGE` | 不抓屏，改读这张图，反复识别（调界面/参数用） |
 | `DUKE_START` | 启动页：`main` / `catalog` / `auction` / `settings` |
 | `DUKE_DB` | 显式指定数据库路径 |
+| `DUKE_ROOT` | 强制指定程序根目录（找 accdb、assets、languages） |
+| `DUKE_ACE_PROVIDER` | 仅调试：覆盖 OLEDB 提供程序名；填不存在的名字（如 `Microsoft.ACE.OLEDB.99.0`）模拟缺 Access 驱动 |
+| `DUKE_PROCESS` | 抓屏目标进程名，默认 `ZenlessZoneZero` |
+| `DUKE_TABLE_HINT` | 调试统计表预置，如 `C:74:27,B:32:11`（品质:占格:件数） |
 
 `DUKE_IMAGE` 对主界面的自动跳转也生效：指到结算图启动，程序会自己从主界面跳进局内页、学完这一局。
 
@@ -622,9 +523,9 @@ $env:DUKE_IMAGE = "D:\...\tests\shot_auction.png"
 
 三个页面能自己串起来，不用手点：
 
-1. **主界面盯屏**：每 0.9 秒抓一次屏，只要识别到局内板面或结算板面，就自动切到局内页。
+1. **主界面盯屏**：加载藏品/色相成功后启动后台轮询（约每 60 ms 一帧，识别后更稀疏）；识别到局内板面自动切到局内页，场次选择界面的选中描边需连续两帧一致才采纳并写入 `stats.json`。读库失败时不启动轮询，而是显示数据库提示（§24）。
 2. **局内页识别**：先按局内布局（板面在左半边）试，失败再按结算布局（板面在右半边）试。两种布局用 ROI（感兴趣区域）区分：局内 `x 12%~44%`，结算 `x 38%~90%`。
-3. **结算学习**：识别到结算板面后，统计本局各品质件数与总占格，写进 `probability.json`（`w = max(0.15, 1/(样本数+2))` 的指数滑动平均），状态栏提示「已从结算界面学习 N 件藏品」。
+3. **结算学习**：识别到结算板面后，统计本局各品质件数与总占格，写进 `probability.json`（`w = max(0.15, 1/(样本数+2))` 的指数滑动平均）；同时把可信的藏品命中交给 `ConditionTable.Apply` 在后台更新数据库的 `Probability1/2/3`；记录 `Rounds` 供品质有效单价模型学习。状态栏提示「已从结算界面学习 N 件藏品」。
 4. **自动回主界面**：局内识别不到板面时，检查画面是不是场次选择界面（见 17.11），是的话在一轮轮询内（≈0.4 秒）切回主界面。刚学完的 12 秒内主界面不会把同一张结算图再抓回来。
 
 结算板面的格宽是 72px（局内是 96px），12 列 × 10 行。**一局不一定装满**：实测最少见过 96 格，也有 62 格的穷盲盒，所以总占格本身是博弈信息，程序会把 `ModeStat.Cells` 一起学。
@@ -681,18 +582,20 @@ $env:DUKE_IMAGE = "D:\...\tests\shot_auction.png"
 
 因为场次是自动的，主界面三张卡片的「匹配」按钮点哪个效果都一样——都进局内界面，用哪个场次的概率由识别结果决定。
 
-### 17.12 还没做的
+### 17.12 当前局限与后续
 
-- **场次自动识别**：已实现，见 17.11。
-- **稀有度图标**：表格里目前是色块 + 字母，可以换成游戏原图标。
-- **按占格推件数**：现在估值的「整箱期望」只算已识别块，未揭示区域的期望还没算进去。
+早期列出的「场次自动识别」「类型识别」「整箱未揭示区域估计」都已经落地（§17.9、§17.11、§19、§22、§23）。仍然存在的局限见 §15、§22.5：近色/小图案识别、上限≠建议出价、没有固定件数硬约束、仍依赖 64 位 Access Runtime。稀有度在表格里用色块 + 字母展示，不是刚需。
 
-## 18. 待确认
+## 18. 模型假设与已知近似
 
-- 一个盲盒装几件藏品（若固定件数，可给估值加上更硬的约束）。
-- 线索是否只有「轮廓 / 品质 / 类型」三类。
+- 一个盲盒装多少件没有作为硬约束输入；模型用已识别件的基准价 + 未识别区域的条件期望/整箱因子估计，玩家可在右侧手填总格数/总价值/单价修正。
+- 线索按 **轮廓 / 品质 / 类型** 三个维度、七种非空组合建模（§8、§20）；未识别的维度不进入当前格的条件约束。
+- 单格能认出具体藏品时直接取基准价；否则取候选池概率加权平均。各格求和只是近似，同箱内实际并非严格独立。
+- 场次校准只乘整箱未识别部分（§23）；玩家手填与模型/蒙特卡洛按 §19.8–§19.10 融合。
 
 ## 19. 盲盒估值模型（v1.2.2）
+
+> **历史章节**：记录模型从 v1.2.2 起的演进。19.2 的参数表是当时的取值，19.3 中「已知件 × K」的做法已被 v1.3.0（§22）与 v1.3.1（§23）取代：现在认出具体件直接取数据库基准价，场次因子只乘整箱未识别部分。19.7 的重拟合结果已写回数据库。
 
 ### 19.1 结论先行：真正的信号是「认出哪一件」，不是「几格」
 
@@ -719,9 +622,11 @@ log 残差 ~ N(0, σ²(场次))          →  P10/P90 = P50 × e^(∓1.2816σ)
 
 `src\Core\BlindBoxModel.cs` 负责读取与换算（`K` / `UpperFactor` / `LowerFactor` / `Estimate`），读不到表时用同值的内置兜底，老库不会崩。
 
+> 上表及内置兜底是 v1.2.2 的参数；仓库 `ZZZGG.accdb` 的 `tbBlindBox` 已在 v1.2.4 重拟合为 `common K=1.07 σ=0.05`、`newrich K=1.11 σ=0.13`、`rich K=1.13 σ=0.16`（`MedianBox`/`SampleCount` 见 19.7）。以表里实际值为准。
+
 ### 19.3 代码怎么用
 
-- `AuctionPage.KnownValue(item)`：认出 `ItemId` 的格子，价值 = 数据库基准价 × K。
+- `AuctionPage.KnownValue(item)`（v1.2.2 当时）：认出 `ItemId` 的格子，价值 = 数据库基准价 × K。**现行 v1.3.1 已去掉 ×K，见 §23。**
 - `AuctionPage.UpdateExpected`：`sum = 已知格真实价值 + 未识别格旧期望 × (1 − 已识别格占比)`。覆盖率 100% 时完全不信池期望——池期望在认出大半之后会系统性偏高（实测局中期望 ÷ 真实值中位 0.61，即高估 1.6 倍）。
 - `cap = final × e^(+1.2816σ)`、`conservative = final × e^(−1.2816σ)`，不再拍 0.75 / 1.25。效果：大众场 cap 从「4/12 局超过 40 万」收敛到 92% 覆盖率且不再虚高；富豪场上限覆盖率从 63% 提到 100%。
 - `ImportPipeline` 不再用「真实 ÷ 当时估值」调整 `calibration.json` 的 factors（有 `tbBlindBox` 时跳过），避免和新模型的场次倍数双重校准、逐局漂移。
@@ -811,7 +716,9 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 1. **玩家整箱总价值的权重现在跟着「手动行覆盖了多少格」走**：`playerWeight = 0.80 × (0.20 + 0.80 × 手动行格数 / 总格数)`。只填一行时约 0.18，所有行都填时约 0.80。每格平均单价仍固定 0.85（它本身就是整箱单价）。
 2. **平均单价列**：只有两种情况显示数字——玩家直接填了平均单价，或者「总价值」与「总件数」都是玩家填的。否则显示 `???`。以前它是 `Value ÷ Items` 自动算的，只要价值或件数有一项来自识别，这个除出来的数就是错的。
 
-## 20. 藏品条件概率表（Probability1/2/3、ProbabilityOriginal1/2）
+## 20. 藏品条件概率表（Probability1/2/3、ProbabilityInitial1/2/3、ProbabilityOriginal1/2）
+
+> **现行实现细节**。三张主表 `Probability1/2/3` 与初始快照 `ProbabilityInitial1/2/3` 是程序实际读写的对象；`ProbabilityOriginal1/2` 只是早期两种先验的实验对比表，程序不读。表格总览见 §3，概念与公式见 §8。
 
 ### 20.1 表结构
 
@@ -833,13 +740,15 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 
 **归一化粒度是「类」不是整列**：每类内部概率和为 1，所以整列和 = 类别数（实测 9/5/6/37/40/27/110）。
 
-### 20.2 初始先验的两种方案
+### 20.2 早期试验的两种备选先验（现仅存于 ProbabilityOriginal1/2）
 
 - `ProbabilityOriginal1`：类内均分 `1/N`（旧先验）。
 - `ProbabilityOriginal2`：反价值先验，先归一化再向均分收缩
   `p_i = (1-α)/N + α · (S - v_i) / (S·(N-1))`，`α = 0.25`。
 
 注意原始公式 `(S - v_i)/S` 在 `N > 2` 时类和为 `N-1`，不是合法概率分布；归一化后的分母是 `S·(N-1)`。
+
+这两张表各 1065 行（3 个 `Mode` × 355 件），仅用于 §20.3 的留出评估；**现行程序使用的是 §21 的场次品质先验**，其初始快照存在 `ProbabilityInitial1/2/3`。
 
 ### 20.3 用 83 局历史拟合（`tools/validate_probability.py`、`fit_prior_alpha.py`）
 
@@ -871,13 +780,13 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 2. **导入历史学习**：`ImportPipeline.Run` 同样构造 `ConditionTable.Hit`，改为复用 `ConditionTable.Apply`；`correctedName` 优先于 `itemId`，修正名对不上库就跳过，避免污染。
 3. `Apply` 的更新公式：类内 Dirichlet 后验 `p = (p0·W + hit) / (W + observed)`，`W` 按类池大小自适应（`clamp(0.5×池, 6, 24)`），见 §20.6；更新后**按类归一**（旧实现是整列归一，粒度错误，已删）。读取时还会先把该表按类归一，避免脏初始值放大。
 
-当前数据库状态：三张表都已按「场次品质先验」灌好（见 §20.6），读取即生效。若要改用 α=0.25 反价值先验或其它先验，用 `tools/` 脚本生成后写回表即可，程序不用改。
+当前数据库状态：`ProbabilityInitial1/2/3` 保存 `seed_quality_prior.py` 灌入的场次品质先验快照；`Probability1/2/3` 是现行表，读取即生效，且部分列已经带有后续学习造成的偏移（2026-12-20 核对：三场次的 `KnownOutline / KnownQuality / KnownType / KnownOutlineType / KnownQualityType` 与初始几乎一致，`KnownOutlineQuality` 与 `KnownAll` 最大绝对偏差约 0.17–0.30）。这是正常的学习结果，不是数据损坏；若要回到初始值请用设置页重置或 `ResetToInitial`。若想尝试其它初始先验，应先备份，再用 `tools/` 脚本重新生成 `ProbabilityInitial*` 并重置到主表。
 
 备份约定：数据库备份一律命名为 `ZZZGG_backup_YYYYMMDD_HHmmss.accdb`（保留 `.accdb` 扩展名，不要写成 `xxx.accdb.bak`）。
 
 ### 20.5 工具
 
-- `tools/build_original_probability.py`：备份 accdb + 重建 `ProbabilityOriginal1/2`。
+- `tools/build_original_probability.py`：备份 accdb + 重建实验表 `ProbabilityOriginal1/2`（带 `Mode` 列，每表 1065 行；程序不读）。
 - `tools/validate_probability.py`：类内先验的 -log p、留一法后验、校准表。
 - `tools/validate_probability2.py`：分条件/分场次、类内价值弹性。
 - `tools/validate_pool.py`：复刻 `Valuation.FilterCandidates` 的候选池层面比较。
@@ -942,10 +851,10 @@ if (tableValue > 0) ExpectedValue.Text = tableValue.ToString("N0");
 对 `Probability1/2/3`（分别对应 common/newrich/rich）的每一列：
 
 - 含品质的列（`KnownQuality`、`KnownOutlineQuality`、`KnownQualityType`、`KnownAll`）：类内已经是同品质，保持均分 `1/n`；
-- 不含品质的列（`KnownOutline`、`KnownType`、`KnownOutlineType`）：类内按 `P(品质|场次)` 分配，同品质内再均分；
+- 不含品质的列（`KnownOutline`、`KnownType`、`KnownOutlineType`）：类内优先按该场次、该类的品质构成 `P(品质|场次, 类)` 分配，样本不足时用全局 `P(品质|场次)` 做 Laplace 平滑回退（`SMOOTH=10`），同品质内再均分；
 - 每列按类归一到 1（`seed_quality_prior.py` 写完会校验，异常数为 0）。
 
-写完后程序读取即生效：`ConditionTable.Ratios` 返回的类内比例不再等于 1，`Valuation.EstimateFor` 会把它乘到价值权重上。例如「2×1 战术装备」的 `KnownOutline` 列，`微创药剂(C)` 在 common 是 0.0453、rich 是 0.0084；`传奇武备·命破-Lv.60(Z)` 在 common 是 0.00055、rich 是 0.00226——正好是「入门场 C 常见、富豪场 Z 才有」。
+写完后程序读取即生效：`ConditionTable.Ratios` 返回的类内相对比例不再等于 1，`Valuation.EstimateFor` 会把它乘到价值权重上。刚 seed 时的典型例子（`ProbabilityInitial1/3` 中「2×1 战术装备」的 `KnownOutline` 列）：`微创药剂(C)` 在 common 是 0.04794、rich 是 0.01474；`传奇武备·命破-Lv.60(Z)` 在 common 是 0.000123、rich 是 0.003465——正好是「入门场 C 常见、富豪场 Z 才有」。实际库经过学习后数值会有偏移，以表为准。
 
 ### 21.4 与后续学习的关系
 
@@ -1021,3 +930,34 @@ var sum = knownSum + unknownSum * (1 - coverage) * ValueModel.ModeFactor(mode);
 - 单格：`期望 ≤ 候选最高价` 恒成立（S/Z 不再出现荒唐数字）。
 - 整箱：已识别件用真值、未识别部分按场次校准，校准后各场次中位 `期望/实际 ≈ 1.00` 保持不变。
 - 回归：`--masked` hit=33 / none=15 不变；`dotnet build` 0 错误。
+
+## 24. 缺少 Access 驱动时的降级与重试（v1.3.2）；文档与隐私整理（v1.3.3）
+
+### 24.1 问题与根因（v1.3.2）
+
+Issue #2 反馈：在缺少 Access 驱动的 Windows x64 环境，点「图鉴」闪退、首页不启动抓屏。根因是程序所有藏品与概率读写都依赖 `Microsoft.ACE.OLEDB.12.0`，而连接逻辑散落在 `Database` 与 `ConditionTable`，异常没有统一归类：首页 `MainPage.StartWatch` 把异常吞掉后 `return`（界面看似正常但不抓屏）、`CatalogPage.LoadCatalog` 未捕获异常直接冒到 UI 线程导致闪退、`AuctionPage.StartPolling` 的加载异常留在后台任务里无人处理。
+
+实测：缺提供程序时 `OleDbConnection.Open()` 抛 `InvalidOperationException`（`The 'Microsoft.ACE.OLEDB.12.0' provider is not registered on the local machine.`）；只装了 32 位驱动、或没装 64 位 Access Runtime 时同样如此。系统已有包含 Access 的 64 位 Microsoft 365 时通常已注册 `ACE.OLEDB.12.0 / 16.0`，无需再装 Runtime。官方 Access Runtime 现在是 Office 即点即用的共享引导器：下载到的 `OfficeSetup.exe` 带 `ProductreleaseID=AccessRuntimeRetail`，只安装 Access Runtime（含 ACE/OLEDB），不是整套 Office。安装说明、为什么文件名叫 OfficeSetup.exe、以及 64 位要求都写在 README 的「缺少 Access 驱动怎么办」。
+
+### 24.2 实现
+
+- `Core\Database.cs`：新增 `Provider` / `ProviderName`、`OpenRead(path)` / `OpenWrite(path)`，所有连接统一经它们；`Core\DatabaseError.cs` 定义 `DatabaseErrorKind { FileMissing, DriverMissing, LoadFailed }` 与 `DatabaseUnavailableException`。缺库文件、提供程序未注册、其它读取异常分别归类；`ConditionTable` 的读写也改用统一入口。
+- `Services\DatabaseNotice.cs`：把异常翻译成当前语言的标题/正文，四种语言（zh-CN / zh-TW / en-US / ja-JP）的文案在各自语言包 `ui.db_*`；官方下载地址集中在 `RuntimeDownloadUrl`。只有 `DriverMissing` 才显示「打开下载页面」。
+- **首页**：顶部 `DbBanner` 显示原因、解决办法、「重试」「打开下载页面」。加载失败时清空池/色相且不启动轮询，不再静默；重试成功会收起横幅并重新开始监视，同时 `BlindBoxModels.Reload()` 清掉此前缓存的兜底模型。
+- **图鉴**：`LoadCatalog` 捕获异常后隐藏内容网格，显示整页提示（原因 + 重试 + 打开下载页 + 返回首页）。恢复后点重试会重新加载并显示藏品，无需重启。顶栏返回始终可用。
+- **局内**：把读库从识别循环中分离并捕获；失败时隐藏主体/状态栏，显示整页提示，提供重试、下载、返回首页。重试成功回到正常轮询。抓屏/识别循环之外的意外错误另写 `data\last_error.txt` 并显示在状态栏，不再被误报为读库错误。
+- **导入 / 设置**：缺库或读库异常时以同一套 `DatabaseNotice` 弹窗说明；设置页重置概率时若数据库部分失败，会明确告知「概率文件已重置，但数据库概率表未还原因」，不会只显示成功。
+- 设置页版本号改为读取程序集版本（旧代码硬编码 `1.1.1`，与实际版本脱节）。
+
+### 24.3 验证
+
+- 正常环境（本机 64 位 Microsoft 365，`ACE.OLEDB.12.0/16.0` 均注册）：发布版首页无横幅，图鉴 355 件，局内显示「已加载 355 件藏品」。
+- 模拟缺驱动（调试时临时指向不存在的提供程序；正式代码也可用 `DUKE_ACE_PROVIDER=Microsoft.ACE.OLEDB.99.0`）：首页横幅出现且重试不崩溃；点图鉴与进局内都显示整页提示、不闪退；「返回首页」正常；设置页重置概率弹出缺驱动说明；重试一直保持提示不崩溃。
+- 缺库文件（把发布版 exe + languages 复制到没有 `ZZZGG.accdb` 的临时目录）：首页横幅与图鉴整页都显示「找不到数据库文件」且不显示下载驱动按钮；把 accdb 放回同目录后在图鉴点「重试」，立即恢复 355 件。
+- 四语言语言包键数一致（各 141 键），`dotnet/MSBuild` Debug 与 Release 发布 0 错误（仅保留既有 CS8629 可空警告）。
+
+### 24.4 v1.3.3 文档、README 称谓与隐私清理
+
+- 本文档按 v1.3.2/v1.3.3 实现重整：§1–§18 重写为现行结构与行为，删除「不存条件概率 / DropRate 留空」等失效说法（见 §8），修正 `tbCollection` 已无 `DropRate`、当前库对象/窗口尺寸/数据文件/调试开关等事实；§19–§23 保留为带标注的设计记录；新增本节。
+- README 中对自己的称呼由「作者」改为 **沧海**；程序内设置页的作者栏、四种语言包与 `LICENSE` 保持原样。
+- 删除 `tools\viz_compare.py`、`tools\viz_fg.py` 里写死的本机盘符路径，改为按脚本所在位置推导项目根目录，和其余工具一致。提交信息不再写本机绝对路径或用户名目录。
