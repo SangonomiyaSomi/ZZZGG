@@ -78,12 +78,6 @@ public static class ConditionTable
         _ => $"{item.Width}x{item.Height}|{item.Quality}|{item.Category}",
     };
 
-    private static string ReadConnection(string dbPath) =>
-        $@"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={dbPath};Mode=Read;";
-
-    private static string WriteConnection(string dbPath) =>
-        $@"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={dbPath};";
-
     /// <summary>把三张概率表挂到藏品上。表不存在（老库）时静默跳过。</summary>
     public static void Attach(string dbPath, IReadOnlyList<Item> pool)
     {
@@ -91,8 +85,7 @@ public static class ConditionTable
         var byId = new Dictionary<int, Item>();
         foreach (var item in pool) byId[item.AuctionId] = item;
 
-        using var conn = new OleDbConnection(ReadConnection(dbPath));
-        try { conn.Open(); } catch { return; }
+        using var conn = Database.OpenRead(dbPath);
 
         foreach (var mode in Modes)
         {
@@ -216,8 +209,7 @@ public static class ConditionTable
             .ToList();
         if (valid.Count == 0) return 0;
 
-        using var conn = new OleDbConnection(WriteConnection(dbPath));
-        conn.Open();
+        using var conn = Database.OpenWrite(dbPath);
 
         // 先把三张表都读进来并压回「类内和为 1」：迁移要用到其他场次的分布，
         // 也避免旧版整列归一化留下的脏值把 Dirichlet 结果带偏。
@@ -333,8 +325,7 @@ public static class ConditionTable
         var byId = new Dictionary<int, Item>();
         foreach (var item in pool) byId[item.AuctionId] = item;
 
-        using var conn = new OleDbConnection(WriteConnection(dbPath));
-        conn.Open();
+        using var conn = Database.OpenWrite(dbPath);
 
         var total = 0;
         foreach (var mode in Modes)

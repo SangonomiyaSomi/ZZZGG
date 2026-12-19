@@ -106,7 +106,16 @@
     "confidence": "判明率 {0:F0}% · 未判明 {1} マス · 信頼度 {2}",
     "confidence_high": "高",
     "confidence_mid": "中",
-    "confidence_low": "低"
+    "confidence_low": "低",
+    "db_retry": "再試行",
+    "db_open_download": "ダウンロードページを開く",
+    "db_back_home": "ホームへ戻る",
+    "db_driver_missing_title": "Access データベース エンジンがありません",
+    "db_driver_missing_body": "アイテム図鑑と評価モデルの読み込みには 64 ビット版 Microsoft Access Runtime（Microsoft.ACE.OLEDB.12.0）が必要ですが、インストールまたは登録されていません。Microsoft 公式サイトから 64 ビット版 Microsoft 365 Access Runtime をダウンロードしてインストールし、「再試行」を押してください。インストールするまで自動認識と図鑑は利用できません。",
+    "db_file_missing_title": "データベース ファイルが見つかりません",
+    "db_file_missing_body": "プログラムのフォルダーや上位フォルダーに ZZZGG.accdb が見つかりません。リリースパッケージ全体を展開するか（exe だけをコピーしないでください）、環境変数 DUKE_DB でデータベースのパスを指定してください。",
+    "db_load_failed_title": "データベースを読み込めませんでした",
+    "db_load_failed_body": "ZZZGG.accdb を読み込めませんでした：{0}\nファイルが壊れていないか、別のプログラムが排他的に開いていないか、64 ビット版 Microsoft Access Runtime がインストールされているかを確認してください。"
   },
   "settings": {
     "title": "設定",

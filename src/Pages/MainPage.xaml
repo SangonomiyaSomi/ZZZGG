@@ -40,6 +40,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -64,8 +65,33 @@
             </StackPanel>
         </Grid>
 
+        <!-- 数据库不可用提示：缺 Access Runtime / 缺库文件 / 读库失败时显示，重试成功后收起 -->
+        <Border x:Name="DbBanner" Grid.Row="1" Background="#2B2114" BorderBrush="#7A5A1E"
+                BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,12"
+                Visibility="Collapsed">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Spacing="3">
+                    <TextBlock x:Name="DbBannerTitle" FontSize="13" FontWeight="SemiBold"
+                               Foreground="#F2C46D" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="DbBannerText" FontSize="12" Foreground="#D8DCE2" TextWrapping="Wrap"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button x:Name="DbRetryButton" Click="OnRetryDataClick"
+                            Background="#1F2228" Foreground="#E8E8E8" BorderBrush="#33FFFFFF"
+                            BorderThickness="1" CornerRadius="8" Padding="12,6" FontSize="12"/>
+                    <Button x:Name="DbHelpButton" Click="OnOpenRuntimeDownloadClick"
+                            Background="#1F2228" Foreground="#7FB0E0" BorderBrush="#33FFFFFF"
+                            BorderThickness="1" CornerRadius="8" Padding="12,6" FontSize="12"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- 统计条 -->
-        <Border Grid.Row="1" Background="#1B1E24" CornerRadius="12" Padding="8,8" Margin="0,0,0,12"
+        <Border Grid.Row="2" Background="#1B1E24" CornerRadius="12" Padding="8,8" Margin="0,0,0,12"
                 BorderBrush="#2A2E36" BorderThickness="1">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -97,7 +123,7 @@
         </Border>
 
         <!-- 三张场次卡 -->
-        <Grid Grid.Row="2" ColumnSpacing="14" x:Name="CardsGrid">
+        <Grid Grid.Row="3" ColumnSpacing="14" x:Name="CardsGrid">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
@@ -214,7 +240,7 @@
         </Grid>
 
         <!-- 底栏 -->
-        <Grid Grid.Row="3" Margin="0,12,0,0">
+        <Grid Grid.Row="4" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>

@@ -21,9 +21,26 @@
 
 1. 解压或 clone 到本地
 2. 直接运行 `src/publish/ZZZGG.exe`（单文件，不需要装 .NET）
-   - 前提：Windows 10/11 x64，装了 **.NET 9 桌面运行时** 和 **Windows App Runtime 1.7**
+   - 前提：Windows 10/11 x64，装了 **.NET 9 桌面运行时**、**Windows App Runtime 1.7** 和 **64 位 Microsoft Access Runtime**（读取 `ZZZGG.accdb` 所需的 `Microsoft.ACE.OLEDB.12.0` 驱动；见下文）
 3. 程序会自动在上级目录找到 `ZZZGG.accdb`；找不到可以用环境变量 `DUKE_DB` 指定
 4. 进游戏，切到「窗口」或「无边框窗口」模式（独占全屏抓不到），程序会自己跟着界面走
+
+## 缺少 Access 驱动怎么办
+
+程序通过微软的 Access Database Engine（ACE OLEDB，提供程序 `Microsoft.ACE.OLEDB.12.0`）读取 `ZZZGG.accdb` 里的藏品与估值模型。Windows 不自带它；没装 Runtime，或只装了 32 位版时，程序会在首页、图鉴和局内页显示「缺少 Access 数据库引擎」的提示，不再闪退或静默失效。装好后点界面上的「重试」即可，不必重开。
+
+1. 打开微软官方页面：[下载并安装 Microsoft 365 Access Runtime](https://support.microsoft.com/office/download-and-install-microsoft-365-access-runtime-185c5a32-8ba9-491e-ac76-91cbe3ea09c9)
+2. 在 **Which language do you need?** 里选 **Chinese (Simplified)**，点 **64 Bit Download**（官方直链最终指向 `c2rsetup.officeapps.live.com/...ProductreleaseID=AccessRuntimeRetail...platform=x64`）
+3. 运行下载到的安装程序，等它在线装完（文件只有几 MB，是在线引导器，需要联网）
+4. 回到 ZZZGG 点「重试」；仍然提示的话重启程序
+
+> **为什么下载到的文件叫 `OfficeSetup.exe`，属性还写着 Microsoft 365 and Office？**
+> 这是正常的。新版 Access Runtime 和 Office 共用「即点即用」引导器（Click-to-Run bootstrapper），但下载链接里的产品 ID 是 `AccessRuntimeRetail`，它只安装 Access Runtime（含 Access Database Engine 的 OLEDB/ODBC/DAO 接口），**不是**给你装整套 Microsoft 365 / Office，也不会动已装的 Office。该文件应有 Microsoft Corporation 的有效数字签名。
+
+注意：
+- ZZZGG 是 x64 程序，**必须装 64 位 Access Runtime**；只装 32 位仍会提示「提供程序未注册」。
+- 如果已经装了含 Access 的 64 位 Microsoft 365 或 Access 2016 及以上，通常系统里已有该驱动（作者环境就是 Microsoft 365），无需再装。
+- 机器上已有其他即点即用版 Office 时，Runtime 会按现有 Office 的版本匹配安装。
 
 ## 目录结构
 
@@ -71,6 +88,7 @@ ZZZGG/
 | `DUKE_IMAGE=<图片路径>` | 不用抓屏，拿一张图当屏幕回放 |
 | `DUKE_START=main\|auction\|catalog\|settings` | 启动直接进某一页 |
 | `DUKE_DB=<accdb 路径>` | 指定数据库 |
+| `DUKE_ACE_PROVIDER=<提供程序>` | 仅调试用：换成别的提供程序名（填个不存在的即可模拟缺少 Access 驱动） |
 
 ## 已知限制
 

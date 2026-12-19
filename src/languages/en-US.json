@@ -106,7 +106,16 @@
     "confidence": "Revealed {0:F0}% · {1} hidden · Confidence {2}",
     "confidence_high": "High",
     "confidence_mid": "Medium",
-    "confidence_low": "Low"
+    "confidence_low": "Low",
+    "db_retry": "Retry",
+    "db_open_download": "Open download page",
+    "db_back_home": "Back to home",
+    "db_driver_missing_title": "Access database engine is missing",
+    "db_driver_missing_body": "Reading the item catalog and valuation models requires the 64-bit Microsoft Access Runtime (Microsoft.ACE.OLEDB.12.0), which is not installed or registered. Download and install the 64-bit Microsoft 365 Access Runtime from Microsoft, then click Retry. Screen watching and the catalog stay unavailable until it is installed.",
+    "db_file_missing_title": "Database file not found",
+    "db_file_missing_body": "ZZZGG.accdb was not found next to the program or in its parent folders. Extract the whole release package (not just the exe), or set the DUKE_DB environment variable to the database path.",
+    "db_load_failed_title": "Could not read the database",
+    "db_load_failed_body": "Could not read ZZZGG.accdb: {0}\nCheck that the file is intact, is not locked exclusively by another program, and that the 64-bit Microsoft Access Runtime is installed."
   },
   "settings": {
     "title": "Settings",

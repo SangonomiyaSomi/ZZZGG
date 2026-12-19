@@ -21,9 +21,26 @@
 
 1. プロジェクトを clone または展開する
 2. `src/publish/ZZZGG.exe` を実行（単一ファイル版。.NET のインストールは不要）
-   - 必須環境：Windows 10/11 x64、**.NET 9 デスクトップランタイム**、**Windows App Runtime 1.7**
+   - 必須環境：Windows 10/11 x64、**.NET 9 デスクトップランタイム**、**Windows App Runtime 1.7**、**64 ビット版 Microsoft Access Runtime**（`ZZZGG.accdb` を読むための `Microsoft.ACE.OLEDB.12.0` ドライバー。下記参照）
 3. 上位ディレクトリの `ZZZGG.accdb` を自動で探します。見つからない場合は環境変数 `DUKE_DB` で指定できます
 4. ゲームを**ウィンドウモード**または**ボーダーレス**で起動してください（排他フルスクリーンはキャプチャできません）。あとはプログラムが画面に追従します
+
+## Access ドライバーが見つからない場合
+
+本プログラムは Microsoft の Access Database Engine（ACE OLEDB、プロバイダー `Microsoft.ACE.OLEDB.12.0`）で `ZZZGG.accdb` のアイテムと評価モデルを読み込みます。Windows には標準で入っていません。Runtime が未インストール、または 32 ビット版だけの場合、ホーム・図鑑・局内の各画面に「Access データベース エンジンがありません」と表示され、クラッシュや無言の停止はしなくなりました。インストール後、画面の「再試行」を押してください。
+
+1. Microsoft 公式ページ [Microsoft 365 Access Runtime のダウンロードとインストール](https://support.microsoft.com/office/download-and-install-microsoft-365-access-runtime-185c5a32-8ba9-491e-ac76-91cbe3ea09c9) を開きます。
+2. **Which language do you need?** で日本語を選び、**64 Bit Download** をクリックします（公式リンクの遷移先は `c2rsetup.officeapps.live.com/...ProductreleaseID=AccessRuntimeRetail...platform=x64`）。
+3. ダウンロードしたインストーラーを実行し、オンラインで完了するまで待ちます（数 MB のオンライン ブートストラッパーなのでネット接続が必要です）。
+4. ZZZGG に戻って「再試行」を押します。表示が消えない場合はプログラムを再起動してください。
+
+> **ダウンロードしたファイル名が `OfficeSetup.exe` で、説明が Microsoft 365 and Office なのはなぜ？**
+> 正常です。現在の Access Runtime は Office と共通のクリック実行（Click-to-Run）ブートストラッパーを使います。リンクの製品 ID は `AccessRuntimeRetail` なので、インストールされるのは Access Runtime（Access Database Engine の OLEDB/ODBC/DAO を含む）だけであり、Microsoft 365 / Office 一式ではありません。既存の Office を置き換えることもありません。ファイルには Microsoft Corporation の有効なデジタル署名があります。
+
+注意：
+- ZZZGG は x64 アプリなので **64 ビット版** Access Runtime をインストールしてください。32 ビット版だけではプロバイダー未登録のままです。
+- Access を含む 64 ビット版 Microsoft 365 や Access 2016 以降が導入済みなら、通常はドライバーも既にあります。
+- 他のクリック実行版 Office がある場合、Runtime はその Office のバージョンに合わせてインストールされます。
 
 ## ディレクトリ構成
 
@@ -69,6 +86,7 @@ ZZZGG/
 | `DUKE_IMAGE=<画像パス>` | 画面キャプチャをせず、画像を「画面」として再生 |
 | `DUKE_START=main\|auction\|catalog\|settings` | 指定したページから起動 |
 | `DUKE_DB=<accdb パス>` | データベースファイルを明示指定 |
+| `DUKE_ACE_PROVIDER=<プロバイダー>` | デバッグ専用：別のプロバイダー名を使う（存在しない名前にすると Access ドライバー欠如を再現） |
 
 ## 既知の制限
 

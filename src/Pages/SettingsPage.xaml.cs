@@ -59,7 +59,9 @@ public sealed partial class SettingsPage : Page
         NoteText.Text = I18n.T("text.note_text");
         AuthorText.Text = I18n.T("text.author_text");
         DisclaimerText.Text = I18n.T("text.disclaimer_text");
-        VersionText.Text = I18n.T("settings.version") + " 1.1.1";
+        // 从程序集元数据读，避免改了 csproj 的版本号这里还停在旧数字
+        var version = typeof(App).Assembly.GetName().Version;
+        VersionText.Text = I18n.T("settings.version") + " " + (version is null ? "?" : version.ToString(3));
         BackButton.Content = "\u21A9";
 
         LanguageBox.Items.Clear();
@@ -246,22 +248,30 @@ public sealed partial class SettingsPage : Page
         ProbabilityStore.Reset();
         // 除了旧的 JSON 先验，还要把数据库里三张条件概率表还原成初始值。
         var restored = 0;
+        DatabaseNotice? dbNotice = null;
         try
         {
             var dbPath = Database.Find();
-            if (dbPath is not null)
-            {
-                var pool = Database.LoadItems(dbPath);
-                restored = ConditionTable.ResetToInitial(dbPath, pool);
-            }
+            if (dbPath is null) throw DatabaseUnavailableException.FileMissing();
+            var pool = Database.LoadItems(dbPath);
+            restored = ConditionTable.ResetToInitial(dbPath, pool);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"重置概率表失败: {ex.Message}");
+            dbNotice = DatabaseNotice.From(ex);
         }
-        StatusInfo(restored > 0
-            ? $"{I18n.T("settings.reset_done")}\n（概率表 {restored} 行已还原，重新进入场次生效）"
-            : I18n.T("settings.reset_done"));
+        if (dbNotice is not null)
+        {
+            // JSON 概率已经重置成功，但数据库概率表没动；明确告诉用户原因，不假装全部还原
+            StatusInfo($"{I18n.T("settings.reset_done")}\n\n{dbNotice.Title}\n{dbNotice.Body}");
+        }
+        else
+        {
+            StatusInfo(restored > 0
+                ? $"{I18n.T("settings.reset_done")}\n（概率表 {restored} 行已还原，重新进入场次生效）"
+                : I18n.T("settings.reset_done"));
+        }
     }
 
     private async void OnResetRateClick(object sender, RoutedEventArgs e)

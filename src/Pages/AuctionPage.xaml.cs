@@ -260,6 +260,7 @@ public sealed partial class AuctionPage : Page
     private IReadOnlyList<Item> _pool = Array.Empty<Item>();
     private Dictionary<string, double> _hues = new();
     private bool _loaded;
+    private Exception? _dataError;
 
     public AuctionPage()
     {
@@ -375,6 +376,7 @@ public sealed partial class AuctionPage : Page
         SettingsButton.Content = "!";
         UpdateRoundText();
         RebuildTableViews();
+        RefreshDataErrorText();
     }
 
     private void UpdateRoundText()
@@ -391,21 +393,36 @@ public sealed partial class AuctionPage : Page
 
         Task.Run(async () =>
         {
+            List<Item> loadedPool;
+            Dictionary<string, double> hues;
             try
             {
                 var db = Database.Find();
-                var loadedPool = db is null ? new List<Item>() : Database.LoadItems(db);
-                var valueById = new Dictionary<int, double>(loadedPool.Count);
-                foreach (var p in loadedPool)
-                    if (p.Value > 0) valueById[p.AuctionId] = p.Value;
-                _pool = loadedPool;
-                _poolValueById = valueById;
-                _hues = db is null ? new Dictionary<string, double>() : Database.LoadQualityHues(db);
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    StatusText.Text = I18n.T("ui.loaded", _pool.Count);
-                });
+                if (db is null) throw DatabaseUnavailableException.FileMissing();
+                loadedPool = Database.LoadItems(db);
+                hues = Database.LoadQualityHues(db);
+            }
+            catch (Exception ex)
+            {
+                // 读库失败以前会被无声地留在后台任务里：界面一直空等，用户不知道要装 Access Runtime
+                DispatcherQueue.TryEnqueue(() => ShowDataError(ex));
+                return;
+            }
 
+            var valueById = new Dictionary<int, double>(loadedPool.Count);
+            foreach (var p in loadedPool)
+                if (p.Value > 0) valueById[p.AuctionId] = p.Value;
+            _pool = loadedPool;
+            _poolValueById = valueById;
+            _hues = hues;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                HideDataError();
+                StatusText.Text = I18n.T("ui.loaded", _pool.Count);
+            });
+
+            try
+            {
                 var debugImage = Environment.GetEnvironmentVariable("DUKE_IMAGE");
                 while (!token.IsCancellationRequested)
                 {
@@ -582,8 +599,68 @@ public sealed partial class AuctionPage : Page
             catch (OperationCanceledException)
             {
             }
+            catch (Exception ex)
+            {
+                // 抓屏/识别循环之外的意外错误：写日志并放到状态栏，别让任务静默失败
+                try
+                {
+                    File.WriteAllText(
+                        Path.Combine(AppPaths.DataDir, "last_error.txt"),
+                        $"{DateTime.Now:O}{Environment.NewLine}{ex}");
+                }
+                catch
+                {
+                }
+                DispatcherQueue.TryEnqueue(() => StatusText.Text = ex.Message);
+            }
         }, token);
     }
+
+    /// <summary>整页显示数据库不可用原因，保留重试 / 下载 / 返回首页。</summary>
+    private void ShowDataError(Exception exception)
+    {
+        _dataError = exception;
+        RefreshDataErrorText();
+        BodyGrid.Visibility = Visibility.Collapsed;
+        StatusText.Visibility = Visibility.Collapsed;
+        DataErrorPanel.Visibility = Visibility.Visible;
+    }
+
+    private void HideDataError()
+    {
+        _dataError = null;
+        DataErrorPanel.Visibility = Visibility.Collapsed;
+        BodyGrid.Visibility = Visibility.Visible;
+        StatusText.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshDataErrorText()
+    {
+        if (_dataError is null) return;
+        var notice = DatabaseNotice.From(_dataError);
+        DataErrorTitle.Text = notice.Title;
+        DataErrorBody.Text = notice.Body;
+        DataErrorRetryButton.Content = I18n.T("ui.db_retry");
+        DataErrorHelpButton.Content = I18n.T("ui.db_open_download");
+        DataErrorHelpButton.Visibility = notice.CanInstallRuntime ? Visibility.Visible : Visibility.Collapsed;
+        DataErrorBackButton.Content = I18n.T("ui.db_back_home");
+    }
+
+    private void OnRetryDataClick(object sender, RoutedEventArgs e) => StartPolling();
+
+    private async void OnOpenRuntimeDownloadClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await Windows.System.Launcher.LaunchUriAsync(new Uri(DatabaseNotice.RuntimeDownloadUrl));
+        }
+        catch
+        {
+            // 没有默认浏览器时忽略；提示正文里已经写明需要安装 64 位 Access Runtime
+        }
+    }
+
+    private void OnLeaveErrorClick(object sender, RoutedEventArgs e) => App.CurrentWindow?.NavigateTo("main");
 
     /// <summary>
     /// 把这局「认出来 / 被手动修正过」的藏品写回 Probability1/2/3 的条件概率表。
