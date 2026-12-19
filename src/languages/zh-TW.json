@@ -106,7 +106,16 @@
     "confidence": "揭示率 {0:F0}% · 隱藏 {1} 格 · 可信度 {2}",
     "confidence_high": "高",
     "confidence_mid": "中",
-    "confidence_low": "低"
+    "confidence_low": "低",
+    "db_retry": "重試",
+    "db_open_download": "開啟下載頁面",
+    "db_back_home": "返回首頁",
+    "db_driver_missing_title": "缺少 Access 資料庫引擎",
+    "db_driver_missing_body": "讀取藏品與估值模型需要 64 位元 Microsoft Access Runtime（Microsoft.ACE.OLEDB.12.0），目前尚未安裝或未註冊。請從微軟官網下載並安裝 64 位元 Microsoft 365 Access Runtime，安裝後按「重試」；安裝前自動辨識與圖鑑無法使用。",
+    "db_file_missing_title": "找不到資料庫檔案",
+    "db_file_missing_body": "在程式目錄及其上層目錄中找不到 ZZZGG.accdb。請將發佈包完整解壓縮（不要只複製 exe），或用環境變數 DUKE_DB 指定資料庫路徑。",
+    "db_load_failed_title": "資料庫讀取失敗",
+    "db_load_failed_body": "無法讀取 ZZZGG.accdb：{0}\n請確認檔案完整、沒有被其他程式獨占，並且已安裝 64 位元 Microsoft Access Runtime。"
   },
   "settings": {
     "title": "設定",

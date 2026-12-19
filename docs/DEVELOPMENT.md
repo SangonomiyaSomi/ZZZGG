@@ -437,6 +437,7 @@ src\publish\ZZZGG.exe     ← 单文件，x64，双击运行
 ```
 
 - 运行时依赖系统已装的 **.NET 9 运行时** 与 **Windows App Runtime 1.7**（Win11 一般都有；没有的话装一次即可，exe 本身不内置）。
+- 读库还依赖 **64 位 Microsoft Access Runtime** 提供的 `Microsoft.ACE.OLEDB.12.0`（见 README「缺少 Access 驱动怎么办」）。`Core\Database.OpenRead/OpenWrite` 把底层异常归为 `FileMissing / DriverMissing / LoadFailed` 三类并抛 `DatabaseUnavailableException`；界面用 `Services\DatabaseNotice` 统一出四语言提示。缺驱动时首页显示横幅并停用抓屏、图鉴和局内页显示整页提示（可重试、打开官方下载页、返回首页），导入弹窗说明原因，不再静默或闪退。调试时设 `DUKE_ACE_PROVIDER=Microsoft.ACE.OLEDB.99.0` 可在已装驱动的机器上模拟缺驱动。
 - 启动约 0.8 秒，内存约 110 MB（OpenCV 原生库占大头）。
 - 若想彻底零依赖，把 `ZZZGG.csproj` 里 `WindowsAppSDKSelfContained` 改 `true` 再发布，体积会更大。
 

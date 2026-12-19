@@ -18,6 +18,7 @@ public sealed partial class MainPage : Page
     private Dictionary<string, double> _hues = new();
     private string? _pendingMode;
     private CancellationTokenSource? _watch;
+    private Exception? _dataError;
 
     public MainPage()
     {
@@ -47,14 +48,23 @@ public sealed partial class MainPage : Page
         try
         {
             var dbPath = Database.Find();
-            if (dbPath is null) return;
+            if (dbPath is null) throw DatabaseUnavailableException.FileMissing();
             _pool = Database.LoadItems(dbPath);
             _hues = Database.LoadQualityHues(dbPath);
+            _dataError = null;
+            // 首次失败时 BlindBoxModels 会缓存内置兜底；重试成功或换库后让它下次重新读
+            BlindBoxModels.Reload();
         }
-        catch
+        catch (Exception ex)
         {
+            // 不能静默 return：缺驱动时界面看似正常，却不启动抓屏，也没告诉用户原因
+            _pool = new List<Item>();
+            _hues = new Dictionary<string, double>();
+            _dataError = ex;
+            UpdateDataNotice();
             return;
         }
+        UpdateDataNotice();
 
         var token = (_watch = new CancellationTokenSource()).Token;
         _ = Task.Run(async () =>
@@ -220,6 +230,39 @@ public sealed partial class MainPage : Page
         WinRateLabel.Foreground = Theme.TextSecondary;
         NetLabel.Foreground = Theme.TextSecondary;
         BestLabel.Foreground = Theme.TextSecondary;
+        UpdateDataNotice();
+    }
+
+    /// <summary>把数据加载失败的原因摊在主界面上：只有装好驱动/修好库并重试成功才收起。</summary>
+    private void UpdateDataNotice()
+    {
+        if (_dataError is null)
+        {
+            DbBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var notice = DatabaseNotice.From(_dataError);
+        DbBannerTitle.Text = notice.Title;
+        DbBannerText.Text = notice.Body;
+        DbRetryButton.Content = I18n.T("ui.db_retry");
+        DbHelpButton.Content = I18n.T("ui.db_open_download");
+        DbHelpButton.Visibility = notice.CanInstallRuntime ? Visibility.Visible : Visibility.Collapsed;
+        DbBanner.Visibility = Visibility.Visible;
+    }
+
+    private void OnRetryDataClick(object sender, RoutedEventArgs e) => StartWatch();
+
+    private async void OnOpenRuntimeDownloadClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await Windows.System.Launcher.LaunchUriAsync(new Uri(DatabaseNotice.RuntimeDownloadUrl));
+        }
+        catch
+        {
+            // 没有可用的默认浏览器时忽略；提示正文里已经写明要装什么
+        }
     }
 
     public static string ModeKey(string modeId) => modeId switch
@@ -255,7 +298,7 @@ public sealed partial class MainPage : Page
             var db = Database.Find();
             if (db is null)
             {
-                ModeHint.Text = I18n.T("ui.db_missing");
+                await ShowNoticeAsync(DatabaseNotice.From(DatabaseUnavailableException.FileMissing()));
                 return;
             }
 
@@ -286,7 +329,38 @@ public sealed partial class MainPage : Page
         }
         catch (Exception ex)
         {
-            ModeHint.Text = ex.Message;
+            if (ex is DatabaseUnavailableException or System.Data.OleDb.OleDbException)
+            {
+                var notice = DatabaseNotice.From(ex);
+                ModeHint.Text = notice.Title;
+                await ShowNoticeAsync(notice);
+            }
+            else
+            {
+                ModeHint.Text = ex.Message;
+            }
+        }
+    }
+
+    /// <summary>缺驱动等无法继续操作的情况：弹窗把原因和解决办法说清楚，不让异常冒到 UI 线程。</summary>
+    private async Task ShowNoticeAsync(DatabaseNotice notice)
+    {
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = notice.Title,
+                Content = new TextBlock { Text = notice.Body, TextWrapping = TextWrapping.Wrap, FontSize = 13 },
+                CloseButtonText = I18n.T("ui.close"),
+                DefaultButton = ContentDialogButton.Close,
+                RequestedTheme = ElementTheme.Dark,
+            };
+            await dialog.ShowAsync();
+        }
+        catch
+        {
+            ModeHint.Text = notice.Title;
         }
     }
 

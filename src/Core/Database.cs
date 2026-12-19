@@ -10,6 +10,22 @@ public static class Database
 {
     public const string FileName = "ZZZGG.accdb";
 
+    /// <summary>读写 accdb 用的 OLEDB 提供程序；随 64 位 Access Runtime / 含 Access 的 Office 安装。</summary>
+    public const string Provider = "Microsoft.ACE.OLEDB.12.0";
+
+    /// <summary>
+    /// 实际使用的提供程序。正常就是 <see cref="Provider"/>；调试/测试时可以用环境变量
+    /// <c>DUKE_ACE_PROVIDER</c> 指向一个不存在的提供程序，模拟「缺少 Access 驱动」的机器。
+    /// </summary>
+    public static string ProviderName
+    {
+        get
+        {
+            var forced = Environment.GetEnvironmentVariable("DUKE_ACE_PROVIDER");
+            return string.IsNullOrWhiteSpace(forced) ? Provider : forced.Trim();
+        }
+    }
+
     /// <summary>最近一次查找的起点目录，找不到时显示给用户排查。</summary>
     public static string SearchStart { get; private set; } = "";
 
@@ -39,8 +55,53 @@ public static class Database
         return null;
     }
 
-    private static string ConnectionString(string path) =>
-        $@"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={path};Mode=Read;";
+    /// <summary>打开只读连接。失败时抛 <see cref="DatabaseUnavailableException"/>，由界面统一提示。</summary>
+    public static OleDbConnection OpenRead(string path) => Open(path, readOnly: true);
+
+    /// <summary>打开可写连接（学习、导入、重置概率表时用）。</summary>
+    public static OleDbConnection OpenWrite(string path) => Open(path, readOnly: false);
+
+    private static OleDbConnection Open(string path, bool readOnly)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            throw DatabaseUnavailableException.FileMissing(path);
+
+        var connectionString =
+            $@"Provider={ProviderName};Data Source={path};" + (readOnly ? "Mode=Read;" : "");
+        var conn = new OleDbConnection(connectionString);
+        try
+        {
+            conn.Open();
+            return conn;
+        }
+        catch (Exception ex)
+        {
+            conn.Dispose();
+            var kind = IsProviderMissing(ex)
+                ? DatabaseErrorKind.DriverMissing
+                : DatabaseErrorKind.LoadFailed;
+            throw new DatabaseUnavailableException(
+                kind, $"无法打开 Access 数据库（{ProviderName}）：{ex.Message}", path, ex);
+        }
+    }
+
+    /// <summary>
+    /// x64 进程找不到已注册的同位数 ACE 提供程序（没装 Runtime，或只装了 32 位版）时，
+    /// OleDbConnection.Open 抛 InvalidOperationException：
+    /// "The 'Microsoft.ACE.OLEDB.12.0' provider is not registered on the local machine."
+    /// </summary>
+    private static bool IsProviderMissing(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            // 新建的连接 Open 时抛 InvalidOperationException，只可能是提供程序没注册
+            // （与系统语言无关，不用匹配被本地化的报错文本）。
+            if (e is InvalidOperationException) return true;
+            if ((e.Message ?? "").Contains("provider is not registered", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     public static List<Item> LoadItems(string path)
     {
@@ -52,8 +113,7 @@ public static class Database
             """;
 
         var items = new List<Item>();
-        using var conn = new OleDbConnection(ConnectionString(path));
-        conn.Open();
+        using var conn = OpenRead(path);
         using var cmd = new OleDbCommand(sql, conn);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -84,8 +144,7 @@ public static class Database
     {
         const string sql = "SELECT QualityCode, InGameHue FROM tbQuality ORDER BY SortOrder";
         var hues = new Dictionary<string, double>();
-        using var conn = new OleDbConnection(ConnectionString(path));
-        conn.Open();
+        using var conn = OpenRead(path);
         using var cmd = new OleDbCommand(sql, conn);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -107,8 +166,7 @@ public static class Database
             """;
 
         var models = new List<BlindBoxModel>();
-        using var conn = new OleDbConnection(ConnectionString(path));
-        conn.Open();
+        using var conn = OpenRead(path);
         using var cmd = new OleDbCommand(sql, conn);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())

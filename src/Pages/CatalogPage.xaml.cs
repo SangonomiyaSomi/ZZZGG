@@ -35,6 +35,7 @@ public sealed partial class CatalogPage : Page
 
     private readonly ObservableCollection<CatalogEntry> _view = new();
     private List<CatalogEntry> _all = new();
+    private Exception? _loadError;
 
     // 三组筛选都支持多选；空集合 = 该组不过滤（等同「全部」）
     private readonly HashSet<string> _qualities = new();
@@ -71,9 +72,11 @@ public sealed partial class CatalogPage : Page
     private void LoadCatalog()
     {
         _all = new List<CatalogEntry>();
-        var dbPath = Database.Find();
-        if (dbPath != null)
+        _loadError = null;
+        try
         {
+            var dbPath = Database.Find();
+            if (dbPath is null) throw DatabaseUnavailableException.FileMissing();
             var pool = Database.LoadItems(dbPath);
             var imageDir = AppPaths.ImageDir;
             var typeDir = AppPaths.TypeIconDir;
@@ -97,9 +100,50 @@ public sealed partial class CatalogPage : Page
                 });
             }
         }
+        catch (Exception ex)
+        {
+            // 缺 ACE 驱动时以前这里会把异常抛回 UI 线程直接闪退；现在留在本页显示安装提示
+            _all = new List<CatalogEntry>();
+            _loadError = ex;
+        }
 
         BuildFilters();
         ApplyFilter();
+        UpdateLoadState();
+    }
+
+    private void UpdateLoadState()
+    {
+        if (_loadError is null)
+        {
+            ContentGrid.Visibility = Visibility.Visible;
+            ErrorPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var notice = DatabaseNotice.From(_loadError);
+        ContentGrid.Visibility = Visibility.Collapsed;
+        ErrorPanel.Visibility = Visibility.Visible;
+        ErrorTitle.Text = notice.Title;
+        ErrorBody.Text = notice.Body;
+        ErrorRetryButton.Content = I18n.T("ui.db_retry");
+        ErrorHelpButton.Content = I18n.T("ui.db_open_download");
+        ErrorHelpButton.Visibility = notice.CanInstallRuntime ? Visibility.Visible : Visibility.Collapsed;
+        ErrorBackButton.Content = I18n.T(HostWindow is null ? "ui.db_back_home" : "ui.close");
+    }
+
+    private void OnRetryClick(object sender, RoutedEventArgs e) => LoadCatalog();
+
+    private async void OnOpenRuntimeDownloadClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await Windows.System.Launcher.LaunchUriAsync(new Uri(DatabaseNotice.RuntimeDownloadUrl));
+        }
+        catch
+        {
+            // 没有默认浏览器时忽略；提示正文里已经写明需要安装 64 位 Access Runtime
+        }
     }
 
     private static BitmapImage? LoadBitmap(string path)

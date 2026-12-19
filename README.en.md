@@ -21,9 +21,26 @@ It watches your screen, recognizes what has already been revealed on the board, 
 
 1. Clone or unzip the project
 2. Run `src/publish/ZZZGG.exe` (single file, no .NET install needed by you)
-   - Requires: Windows 10/11 x64 with **.NET 9 Desktop Runtime** and **Windows App Runtime 1.7**
+   - Requires: Windows 10/11 x64 with **.NET 9 Desktop Runtime**, **Windows App Runtime 1.7**, and the **64-bit Microsoft Access Runtime** (the `Microsoft.ACE.OLEDB.12.0` driver used to read `ZZZGG.accdb`; see below)
 3. The program looks for `ZZZGG.accdb` in its parent directories; set the `DUKE_DB` environment variable to override
 4. Launch the game in **Windowed** or **Borderless** mode (exclusive fullscreen cannot be captured); the program follows the UI by itself
+
+## Missing the Access driver?
+
+The app reads its item catalog and valuation models from `ZZZGG.accdb` through Microsoft's Access Database Engine (ACE OLEDB, provider `Microsoft.ACE.OLEDB.12.0`). Windows does not ship it. If the runtime is missing or only the 32-bit build is installed, the home, catalog and in-round pages now show a clear "Access database engine is missing" notice instead of crashing or silently doing nothing. Install it, then click **Retry** in the app.
+
+1. Open Microsoft's official page: [Download and install Microsoft 365 Access Runtime](https://support.microsoft.com/office/download-and-install-microsoft-365-access-runtime-185c5a32-8ba9-491e-ac76-91cbe3ea09c9)
+2. Under **Which language do you need?**, pick your language and click the **64 Bit Download** link (the official URL ends at `c2rsetup.officeapps.live.com/...ProductreleaseID=AccessRuntimeRetail...platform=x64`).
+3. Run the downloaded installer and let it finish online (it is only a few MB because it is an online bootstrapper).
+4. Click **Retry** in ZZZGG, or restart the app if the notice remains.
+
+> **Why is the downloaded file called `OfficeSetup.exe` and described as Microsoft 365 and Office?**
+> That is expected. Current Access Runtime releases share Office's Click-to-Run bootstrapper. The link carries the product ID `AccessRuntimeRetail`, so it installs only the Access Runtime (with the Access Database Engine OLEDB/ODBC/DAO interfaces), not the full Microsoft 365 / Office suite, and it does not replace an existing Office installation. The file should carry a valid Microsoft Corporation digital signature.
+
+Notes:
+- ZZZGG is an x64 app: install the **64-bit** Access Runtime. The 32-bit one still leaves the provider unregistered for this process.
+- A 64-bit Microsoft 365 or Access 2016+ installation that already includes Access normally provides the driver; you do not need an extra runtime then.
+- When another Click-to-Run Office is present, the runtime matches that Office's version.
 
 ## Layout
 
@@ -69,6 +86,7 @@ Requires the .NET 9 SDK, Windows App SDK 1.7, and Visual Studio (for the AppxPac
 | `DUKE_IMAGE=<path>` | Skip screen capture and replay an image as the "screen" |
 | `DUKE_START=main\|auction\|catalog\|settings` | Start directly on a given page |
 | `DUKE_DB=<accdb path>` | Point at a specific database file |
+| `DUKE_ACE_PROVIDER=<provider>` | Debug only: use another provider name (set a nonexistent one to simulate a missing Access driver) |
 
 ## Known limitations
 
